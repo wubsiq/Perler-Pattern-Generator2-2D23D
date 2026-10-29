@@ -534,7 +534,10 @@
      */
     function placingBad() {
         if (!placing) return false;
-        const o = { x: placing.x, y: placing.y };
+        const o = {
+            x: placing.fx != null ? placing.fx : placing.x,
+            y: placing.fy != null ? placing.fy : placing.y
+        };
         if (placing.kind !== 'stamp') {
             return W.regions.some(r => regionsOverlap({ x: o.x, y: o.y, w: placing.w, h: placing.h }, r));
         }
@@ -608,15 +611,67 @@
             cells: cells2,
             name: name || '导入图纸',
             kind: opts.kind === 'stamp' ? 'stamp' : 'region',
-            x: 0, y: 0
+            label: opts.label || (opts.kind === 'stamp' ? '复制粘贴' : '导入图纸'),
+            hint: opts.hint || '',
+            // x/y 是光标对齐点，fx/fy 是真正会落下的点。
+            // 图纸粘贴要落在空位，所以两者常常不一样（fx/fy 被吸附到最近空位）。
+            x: 0, y: 0,
+            fx: 0, fy: 0
         };
         const o = placingOriginAt(cx, cy);
         placing.x = o.x; placing.y = o.y;
-        toast(placing.kind === 'stamp'
+        snapPlacing();
+        toast(placing.hint || (placing.kind === 'stamp'
             ? '移动鼠标选位置 · 左键放下 · H/V 翻转 · Esc 取消'
-            : '移动鼠标选位置 · 左键放下 · Esc 取消');
+            : '移动鼠标选位置 · 左键放下 · Esc 取消'));
         requestRender();
         return placing;
+    }
+
+    /* ---------- 图纸粘贴：落点必须避开已有区域 ---------- */
+
+    /**
+     * 从 (x,y) 往外找最近的空位。2D 是平铺布局，区域不许重叠——
+     * 与其让用户自己找缝，不如把浮块直接吸到空位上（一圈一圈往外试，先近后远）。
+     */
+    function findFreeSpot(x, y, w, h) {
+        const free = (px, py) => {
+            const box = { x: px, y: py, w, h };
+            for (let i = 0; i < W.regions.length; i++) {
+                if (regionsOverlap(box, W.regions[i])) return false;
+            }
+            return true;
+        };
+        if (free(x, y)) return { x, y };
+        for (let d = 1; d <= 256; d++) {
+            // 先试四个正方向（右 → 下 → 左 → 上）：贴着原件并排最像"零件排开"，
+            // 也最不容易把人甩到画布外面。先扫整圈的话第一个命中的会是左上角。
+            if (free(x + d, y)) return { x: x + d, y };
+            if (free(x, y + d)) return { x, y: y + d };
+            if (free(x - d, y)) return { x: x - d, y };
+            if (free(x, y - d)) return { x, y: y - d };
+            // 正方向都被占，再扫这一圈的其余位置（上下边 → 左右边）
+            for (let i = -d + 1; i <= d - 1; i++) {
+                if (free(x + i, y - d)) return { x: x + i, y: y - d };
+                if (free(x + i, y + d)) return { x: x + i, y: y + d };
+            }
+            for (let j = -d + 1; j <= d - 1; j++) {
+                if (free(x - d, y + j)) return { x: x - d, y: y + j };
+                if (free(x + d, y + j)) return { x: x + d, y: y + j };
+            }
+        }
+        return { x, y };
+    }
+
+    /** 把 placing 的落点算出来。stamp 原地跟着光标，region 吸附到空位。 */
+    function snapPlacing() {
+        if (!placing) return;
+        if (placing.kind === 'region') {
+            const f = findFreeSpot(placing.x, placing.y, placing.w, placing.h);
+            placing.fx = f.x; placing.fy = f.y;
+        } else {
+            placing.fx = placing.x; placing.fy = placing.y;
+        }
     }
 
     function cancelPlacement(silent) {
@@ -631,7 +686,8 @@
     function commitPlacement(c, r) {
         if (!placing) return null;
         const cur = placing;
-        const o = placingOriginAt(c, r);
+        // 图纸粘贴用吸附好的落点，别在松手时又飘回光标底下
+        const o = (cur.fx != null) ? { x: cur.fx, y: cur.fy } : placingOriginAt(c, r);
 
         if (cur.kind === 'stamp') {
             // 复制块可以落在**任何**区域上：配件组装就是要在几个区域之间来回搬，
@@ -662,7 +718,7 @@
             placing = null;
             touched.forEach(r => { r._cacheDirty = true; });
             if (n) {
-                snapshot('复制粘贴');
+                snapshot(cur.label || '复制粘贴');
                 renderStats();
             }
             const where = names.size === 1 ? [...names][0] : `${names.size} 个区域`;
@@ -672,12 +728,14 @@
             return null;
         }
 
-        const reg = addRegion(o.x, o.y, cur.w, cur.h, cur.name, cur.cells, '导入图纸');
+        const reg = addRegion(o.x, o.y, cur.w, cur.h, cur.name, cur.cells, cur.label || '导入图纸');
         reg._cacheDirty = true;
+        const shifted = (cur.fx != null) && (cur.fx !== cur.x || cur.fy !== cur.y);
         placing = null;
         syncRegionMeta();
         const nm = reg.name && reg.name !== '未命名区域' ? reg.name : '区域 ' + reg.id;
-        toast(`已放好「${nm}」 ${reg.w}×${reg.h}`);
+        if (shifted) centerOnRegion(reg);
+        toast(`已放好「${nm}」 ${reg.w}×${reg.h}` + (shifted ? '（原位置被占，自动挪到最近的空位）' : ''));
         requestRender();
         return reg;
     }
@@ -713,14 +771,71 @@
     function copySelection() {
         const blk = selectionBlock();
         if (!blk) { toast(state.select ? '选区里没有豆子' : '先拖一个选区'); return false; }
+        blk.kind = 'stamp';
         clipboard = blk;
-        beginPlacement(blk.w, blk.h, blk.cells, '选区复制', { kind: 'stamp' });
+        beginPlacement(blk.w, blk.h, blk.cells, '选区复制', {
+            kind: 'stamp',
+            label: '复制粘贴',
+            hint: '移动鼠标选位置 · 左键放下 · H/V 翻转 · Esc 取消'
+        });
+        return true;
+    }
+
+    /* ---------- 图纸复制：整块区域，不抠形状 ---------- */
+
+    /**
+     * 副本自动编号：「帽顶」→「帽顶 2」→「帽顶 3」。
+     * 先剥掉结尾的数字再找下一个空号，所以复制副本不会堆成"副本的副本的副本"。
+     */
+    function copyNameOf(name) {
+        const base = String(name || '未命名图纸').replace(/\s*\d+$/, '').trim() || '未命名图纸';
+        const used = new Set(W.regions.map(r => r.name));
+        let n = 2;
+        while (used.has(base + ' ' + n)) n++;
+        return base + ' ' + n;
+    }
+
+    /**
+     * 复制整块区域到剪贴板并直接进入放置状态。
+     * 和选区复制共用 clipboard，靠 kind 区分：stamp 盖进已有区域，region 新建区域。
+     * cells 必须 slice —— 两份指针指向同一个数组是这套代码栽过两次的坑
+     * （D.grid / region.cells 失同步、buildGrid 换数组后撤销回到无关的图）。
+     */
+    function copyRegion(r) {
+        r = r || regionById(D.id);
+        if (!r) return false;
+        if (!r.cells.some(Boolean)) { toast('这块区域还是空的，没东西可复制'); return false; }
+        const w = r.w, h = r.h;
+        clipboard = {
+            kind: 'region',
+            w, h,
+            cells: r.cells.slice(),
+            name: copyNameOf(r.name),
+            filled: r.cells.filter(Boolean).length
+        };
+        beginPlacement(w, h, clipboard.cells, clipboard.name, {
+            kind: 'region',
+            label: '复制图纸',
+            hint: `复制「${r.name}」 ${w}×${h} · 挪到空位左键放下 · Esc 取消`
+        });
         return true;
     }
 
     function pasteClipboard() {
         if (!clipboard) { toast('先复制一块（Ctrl+C）'); return false; }
-        beginPlacement(clipboard.w, clipboard.h, clipboard.cells, '选区复制', { kind: 'stamp' });
+        if (clipboard.kind === 'region') {
+            beginPlacement(clipboard.w, clipboard.h, clipboard.cells, clipboard.name, {
+                kind: 'region',
+                label: '复制图纸',
+                hint: `粘贴「${clipboard.name}」 ${clipboard.w}×${clipboard.h} · 挪到空位左键放下 · Esc 取消`
+            });
+            return true;
+        }
+        beginPlacement(clipboard.w, clipboard.h, clipboard.cells, '选区复制', {
+            kind: 'stamp',
+            label: '复制粘贴',
+            hint: '移动鼠标选位置 · 左键放下 · H/V 翻转 · Esc 取消'
+        });
         return true;
     }
 
@@ -784,13 +899,16 @@
         const el = document.createElement('div');
         el.className = 'ed-region-menu';
         el.innerHTML = `
+            <button type="button" data-act="copy">复制图纸</button>
             <button type="button" data-act="rename">重命名…</button>
             <button type="button" data-act="delete" class="danger">删除区域</button>`;
         el.style.left = Math.min(clientX, window.innerWidth - 160) + 'px';
-        el.style.top = Math.min(clientY + 6, window.innerHeight - 80) + 'px';
+        el.style.top = Math.min(clientY + 6, window.innerHeight - 112) + 'px';
         el.addEventListener('click', (ev) => {
             const act = ev.target.getAttribute('data-act');
-            if (act === 'rename') {
+            if (act === 'copy') {
+                copyRegion(r);
+            } else if (act === 'rename') {
                 const v = window.prompt('区域名称', r.name && r.name !== '未命名区域' ? r.name : '');
                 if (v !== null) renameRegion(r, v);
             } else if (act === 'delete') {
@@ -1202,6 +1320,37 @@
         canvas.height = Math.max(1, Math.round(h * dpr));
         canvas.style.width = w + 'px';
         canvas.style.height = h + 'px';
+    }
+
+    /**
+     * 保证某块区域在"看得见的地方"里。
+     * 粘贴出的副本被吸附到远处空位时用——不跟过去的话，人只会看到浮块消失。
+     *
+     * 两个坑：
+     *  1. 右侧属性面板是浮在画布上的，canvas 比肉眼能看见的地方宽，
+     *     直接按 vp.clientWidth 居中会把东西塞到面板底下。
+     *  2. 只挪够用的距离，不要一下子跳到正中间（贴边粘一个零件不该抖一下画面）。
+     */
+    function centerOnRegion(r) {
+        if (!r) return;
+        const cell = view.scale;
+        const vpBox = vp.getBoundingClientRect();
+        const ins = document.getElementById('inspector');
+        let visW = vp.clientWidth;
+        if (ins) {
+            const b = ins.getBoundingClientRect();
+            if (b.width > 0 && b.left > vpBox.left) visW = Math.max(240, b.left - vpBox.left);
+        }
+        const visH = vp.clientHeight;
+        const pad = 24;
+        const x0 = view.x + r.x * cell, y0 = view.y + r.y * cell;
+        const x1 = x0 + r.w * cell, y1 = y0 + r.h * cell;
+        if (x0 >= pad && y0 >= pad && x1 <= visW - pad && y1 <= visH - pad) return;
+        if (x1 > visW - pad) view.x -= (x1 - (visW - pad));
+        if (x0 < pad) view.x += (pad - x0);
+        if (y1 > visH - pad) view.y -= (y1 - (visH - pad));
+        if (y0 < pad) view.y += (pad - y0);
+        requestRender();
     }
 
     function fitView() {
@@ -1919,9 +2068,27 @@
            半透明画，撞到已有区域时边框转红，不用等到松手才知道放歪了。 */
         if (placing) {
             const cell = view.scale;
-            const px = view.x + placing.x * cell;
-            const py = view.y + placing.y * cell;
+            const fx = placing.fx != null ? placing.fx : placing.x;
+            const fy = placing.fy != null ? placing.fy : placing.y;
+            const px = view.x + fx * cell;
+            const py = view.y + fy * cell;
             const pw = placing.w * cell, ph = placing.h * cell;
+
+            // 吸附后的落点不在光标底下时，把光标那一格标出来，
+            // 不然浮块"自己跑掉"会让人以为鼠标失灵了
+            if (fx !== placing.x || fy !== placing.y) {
+                const mx = view.x + placing.x * cell, my = view.y + placing.y * cell;
+                ctx.save();
+                const r = Math.max(2, Math.min(cell * 0.16, 4));
+                ctx.strokeStyle = 'rgba(84,55,216,.7)';
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect(mx + 1.5, my + 1.5, cell - 3, cell - 3);
+                ctx.fillStyle = 'rgba(84,55,216,.9)';
+                ctx.beginPath();
+                ctx.arc(mx + cell / 2, my + cell / 2, r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
 
             ctx.save();
             ctx.globalAlpha = .82;
@@ -4475,6 +4642,7 @@
             if (o.x !== placing.x || o.y !== placing.y) {
                 placing.x = o.x;
                 placing.y = o.y;
+                snapPlacing();          // 图纸粘贴在这里吸附空位，光标格变了才重算
                 requestRender();
             }
         }
@@ -4764,9 +4932,11 @@
         const k = e.key.toLowerCase();
 
         // 复制 / 粘贴（PS 的 Ctrl+C / Ctrl+V）：复制走选区 → 内容跟着鼠标 → 左键落位
+        // 没选区的时候 Ctrl+C 复制整块当前图纸（配件要并排铺开时，这个比抠选区快）
         if ((e.ctrlKey || e.metaKey) && (k === 'c' || k === 'v')) {
             e.preventDefault();
-            k === 'c' ? copySelection() : pasteClipboard();
+            if (k === 'v') pasteClipboard();
+            else if (!state.select || !copySelection()) copyRegion();
             return;
         }
         if (k === 'z' && (e.ctrlKey || e.metaKey)) {
@@ -7732,14 +7902,31 @@
                 beginPlacement, cancelPlacement, commitPlacement,
                 placingInfo: () => placing ? {
                     w: placing.w, h: placing.h, x: placing.x, y: placing.y,
+                    fx: placing.fx, fy: placing.fy,
                     kind: placing.kind,
-                    name: placing.name, cells: placing.cells.length,
+                    name: placing.name, label: placing.label,
+                    cells: placing.cells.length,
                     filled: placing.cells.filter(Boolean).length,
                     cellsArr: placing.cells.slice(0, 1200)   // 调试用：够大，别在测试里被截断误导
                 } : null,
                 placingBad,
+                copyRegion, findFreeSpot, centerOnRegion,
+                openRegionMenu, closeRegionMenu,
+                regionById, selAll,
+                setPlacingCell: (c, r) => {
+                    if (!placing) return null;
+                    const o = placingOriginAt(c, r);
+                    placing.x = o.x; placing.y = o.y;
+                    snapPlacing();
+                    requestRender();
+                    return { x: placing.x, y: placing.y, fx: placing.fx, fy: placing.fy };
+                },
                 copySelection, pasteClipboard, flipStamp, selectionBlock,
-                clipboardInfo: () => clipboard ? { w: clipboard.w, h: clipboard.h, filled: clipboard.filled } : null,
+                clipboardInfo: () => clipboard ? {
+                    kind: clipboard.kind || 'stamp',
+                    w: clipboard.w, h: clipboard.h, filled: clipboard.filled,
+                    name: clipboard.name
+                } : null,
                 // 持久化
                 serializeWorld, restoreWorld, markDirty, flushSave, saveWorldNow, cancelPendingSave,
                 store: window.WorldStore,
