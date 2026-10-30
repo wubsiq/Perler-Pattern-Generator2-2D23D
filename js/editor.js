@@ -949,6 +949,88 @@
         PAL_MAP = new Map(PAL.map(p => [p.code, p]));
     }
 
+    /**
+     * 导入的图纸可能来自别的色板（导入窗里能选 291 / 120 / 72 …）。
+     * 认不出的色号会让新区域一片空白，所以先补：
+     *   - 目标色板是当前色板的超集（mard221 ⊂ mard291，色号与 RGB 完全一致）→ 整体切过去
+     *   - 切过去会弄丢已有区域正在用的色号 → 什么都不动，只回去告诉用户
+     */
+    function ensurePaletteFor(codes, key) {
+        const need = new Set();
+        for (let i = 0; i < codes.length; i++) { const c = codes[i]; if (c) need.add(c); }
+        let miss = 0;
+        need.forEach(c => { if (!PAL_MAP.has(c)) miss++; });
+        if (!miss) return { ok: true, missing: 0 };
+
+        const raw = (typeof colorSets !== 'undefined' && colorSets[key]) ? colorSets[key] : null;
+        if (!raw) return { ok: false, missing: miss };
+
+        const inUse = new Set();
+        for (const r of W.regions) for (const c of r.cells) if (c) inUse.add(c);
+        const next = new Set(raw.map(c => c.name));
+        let lose = 0;
+        inUse.forEach(c => { if (!next.has(c)) lose++; });
+        if (lose) return { ok: false, missing: miss, lose };
+
+        buildPalette(key);
+        let still = 0;
+        need.forEach(c => { if (!PAL_MAP.has(c)) still++; });
+        return { ok: still === 0, missing: still, switched: key };
+    }
+
+    /* ---------- 导入处理窗：内嵌 create.html 的三步流程 ---------- */
+
+    /**
+     * 打开图片处理窗。每次重开都重新载入 iframe，
+     * 这样上一张图的状态、裁切框、内存里的大图都不会残留。
+     */
+    function openImportWindow() {
+        const win = $('importWin'), frame = $('importFrame');
+        if (!win || !frame) return false;
+        // 父页面带 debug 时把调试钩子也带进 iframe，不然端到端测试读不到流程状态
+        const dbg = location.search.includes('debug') ? '&debug=1' : '';
+        frame.src = 'create.html?embed=1' + dbg;
+        win.hidden = false;
+        document.body.classList.add('is-importing');
+        return true;
+    }
+
+    function closeImportWindow() {
+        const win = $('importWin'), frame = $('importFrame');
+        if (!win) return false;
+        if (win.hidden) return false;
+        win.hidden = true;
+        document.body.classList.remove('is-importing');
+        if (frame) frame.src = 'about:blank';    // 顺带把里面的状态和内存放掉
+        return true;
+    }
+
+    /** 处理窗里点了「放进画布」：关窗 → 图纸变成待放置的浮块 */
+    function adoptImportedDoc(doc) {
+        if (!doc || !Array.isArray(doc.grid) || !doc.cols || !doc.rows) return null;
+        const cells = doc.grid.slice(0, doc.cols * doc.rows);
+        while (cells.length < doc.cols * doc.rows) cells.push('');
+        if (!cells.some(Boolean)) { toast('这张图没剩豆子，先回去把裁切范围调大一点'); return null; }
+
+        const pal = ensurePaletteFor(cells, doc.palette);
+        if (!pal.ok && pal.lose) {
+            toast(`这张图用了「${doc.palette}」色板，和画布现有颜色冲突，先按缺色导入`);
+        } else if (!pal.ok) {
+            toast(`有 ${pal.missing} 个色号在当前色板里找不到，那几个格子会空着`);
+        } else if (pal.switched) {
+            toast(`配色板已切到「${pal.switched}」，色号能对上`);
+        }
+
+        closeImportWindow();
+        const name = (doc.name || '').trim() || '导入图纸';
+        beginPlacement(doc.cols, doc.rows, cells, name, {
+            kind: 'region',
+            label: '导入图纸',
+            hint: `导入「${name}」 ${doc.cols}×${doc.rows} · 挪到空位左键放下 · Esc 取消`
+        });
+        return name;
+    }
+
     /* =========================================================
      * 1b. 持久化：World ↔ 存储层
      *
@@ -2794,26 +2876,9 @@
         $('regionName').addEventListener('keydown', e => { if (e.key === 'Enter') $('regionRenameBtn').click(); });
     }
 
-    // 导入面板：图片 / 旧图纸
+    // 导入面板：图片走三步处理窗（裁切 → 像素化 → 拼豆化）/ 旧图纸批量迁移
     if ($('impImageBtn')) {
-        $('impImageBtn').addEventListener('click', () => $('impFile').click());
-
-        $('impFile').addEventListener('change', async (e) => {
-            const file = e.target.files && e.target.files[0];
-            e.target.value = '';                    // 同一个文件能连选两次
-            if (!file) return;
-
-            const lim = clamp(Number($('impCols').value) || 40, 8, IMPORT_MAX_CELLS);
-            toast('正在读取图片…');
-            try {
-                const got = await imageToCells(file, lim);
-                if (!got.filled) { toast('这张图全是透明像素，没东西可导'); return; }
-                const nm = (file.name || '导入图纸').replace(/\.[^.]+$/, '');
-                beginPlacement(got.w, got.h, got.cells, nm);
-            } catch (err) {
-                toast('图片读不了：' + (err && err.message ? err.message : '未知错误'));
-            }
-        });
+        $('impImageBtn').addEventListener('click', () => openImportWindow());
 
         $('impLegacyBtn').addEventListener('click', () => {
             const list = readLegacyDesigns();
@@ -2821,6 +2886,22 @@
             const made = migrateLegacyDesigns({ force: true });
             if (!made.length) { toast('这次没迁出图纸'); return; }
             toast(`已迁移 ${made.length} 张旧图纸`);
+        });
+    }
+
+    // 处理窗：关闭 + 接收 iframe 交回来的图纸
+    if ($('importWin')) {
+        $('importWinClose').addEventListener('click', () => closeImportWindow());
+        $('importWinMask').addEventListener('click', () => closeImportWindow());
+        window.addEventListener('message', (e) => {
+            const d = e.data;
+            if (!d || typeof d !== 'object') return;
+            // 只认同源消息（file:// 直开时 origin 是字符串 "null"，双方都空）
+            const sameOrigin = e.origin === location.origin ||
+                (e.origin === 'null' && location.origin === 'null');
+            if (!sameOrigin) return;
+            if (d.type === 'perler-doc' && d.doc) adoptImportedDoc(d.doc);
+            else if (d.type === 'perler-cancel') closeImportWindow();
         });
     }
 
@@ -7897,7 +7978,11 @@
                 }),
                 // 导入
                 readLegacyDesigns, migrateLegacyDesigns, legacyMigrated, markLegacyMigrated,
-                imageToCells, nearestCodeByRgb, paletteLabs,
+                imageToCells, nearestCodeByRgb, paletteLabs, buildPalette,
+                openImportWindow, closeImportWindow, adoptImportedDoc, ensurePaletteFor,
+                // PAL_MAP 在 buildPalette 里是整体换新 Map，直接挂引用会一直是旧快照
+                palSize: () => PAL_MAP.size, palHas: (c) => PAL_MAP.has(c),
+                importWinOpen: () => { const w = $('importWin'); return !!w && !w.hidden; },
                 createRegionRaw,
                 beginPlacement, cancelPlacement, commitPlacement,
                 placingInfo: () => placing ? {

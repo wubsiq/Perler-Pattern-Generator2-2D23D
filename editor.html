@@ -343,21 +343,13 @@
                     <section class="ip-sec" data-panel="cmd:import">
                         <div class="ip-title">导入图片</div>
 
-                        <div class="tp-row">
-                            <span class="tp-label">长边</span>
-                            <input class="tp-input" type="number" id="impCols" min="8" max="96" step="1" value="40" inputmode="numeric">
-                            <span class="size-unit">格</span>
-                        </div>
-
-                        <button class="tp-btn tp-btn-primary" id="impImageBtn" type="button">选择图片…</button>
-                        <p class="cmd-hint">图片按等比缩放到指定格数，逐格取最近色号（Lab 色差），透明处留空。</p>
+                        <button class="tp-btn tp-btn-primary" id="impImageBtn" type="button">打开处理窗口…</button>
+                        <p class="cmd-hint">裁切旋转 → 像素化 → 拼豆化，三步都调完再放进画布。图片只在本地处理，不上传。</p>
 
                         <div class="ip-title ip-title-gap">旧图纸</div>
                         <div class="size-meta" id="impLegacyMeta">—</div>
                         <button class="tp-btn" id="impLegacyBtn" type="button">迁移为区域</button>
                         <p class="cmd-hint">旧版存在浏览器里的图纸会按 8 格间距并排铺开，整批只占一条撤销记录。</p>
-
-                        <input type="file" id="impFile" accept="image/*" hidden>
                     </section>
 
                     <!-- ============ 命令：颜色转换 ============ -->
@@ -619,6 +611,29 @@
             </div>
         </aside>
 
+
+        <!-- 导入处理窗：内嵌 create.html 的 裁切 → 像素化 → 拼豆化，
+             做完的结果直接变成画布上的待放置图纸。
+             用 iframe 而不是把那 1500 行搬进来：流程有自己的 DOM id 和样式，
+             同源 + 同一套 CSS 变量，看起来是画布上盖的一层窗，不是换了个页面。 -->
+        <section class="ed-impwin" id="importWin" hidden>
+            <div class="iw-mask" id="importWinMask"></div>
+            <div class="iw-box" role="dialog" aria-modal="true" aria-label="导入图片">
+                <header class="iw-head">
+                    <span class="iw-title">导入图片</span>
+                    <span class="iw-sub">裁切 · 像素化 · 拼豆化，做完直接放进画布</span>
+                    <button class="iw-x" id="importWinClose" type="button" aria-label="关闭">
+                        <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                            <path d="M1.2 1.2l11.6 11.6M12.8 1.2L1.2 12.8" stroke="currentColor"
+                                stroke-width="1.6" stroke-linecap="round" />
+                        </svg>
+                    </button>
+                </header>
+                <div class="iw-body">
+                    <iframe id="importFrame" title="图片处理"></iframe>
+                </div>
+            </div>
+        </section>
 
         <!-- 下载图纸弹窗：左边多选图纸，右边导出配置 -->
         <section class="ed-dlmodal" id="drawer" hidden>

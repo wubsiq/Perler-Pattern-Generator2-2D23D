@@ -3969,3 +3969,120 @@ body.editor {
     /* 窄屏坐标轴缩一点；底部抽屉不占右侧，所以贴右下角即可 */
     #axis3d { width: 96px; height: 110px; right: 6px; top: 6px; }
 }
+
+/* =========================================================
+ * 导入处理窗（iframe 内嵌 create.html）
+ *
+ * 这是"在画布上盖一层窗"，不是跳转新页面：
+ *   - 遮罩只压到 .32，画布的格子还透得出来，眼睛没离开这张图
+ *   - 尺寸比下载弹窗大一号，因为里面是三步流程的双栏工作区
+ *   - 手机上铺满，圆角归零，别为了好看把可用面积再削一圈
+ * ========================================================= */
+
+.ed-impwin {
+    position: absolute;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ed-impwin[hidden] {
+    display: none;
+}
+
+.iw-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(20, 22, 26, .32);
+    animation: iw-fade .18s var(--ease-out);
+}
+
+.iw-box {
+    position: relative;
+    width: min(1180px, 95vw);
+    height: min(820px, 92vh);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-radius: 14px;
+    box-shadow: 0 30px 80px rgba(20, 22, 26, .28);
+    overflow: hidden;
+    animation: iw-in .22s var(--ease-out);
+}
+
+@keyframes iw-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes iw-in {
+    from { transform: translateY(14px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
+
+.iw-head {
+    flex: none;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 11px 12px 11px 18px;
+    border-bottom: 1px solid var(--line);
+}
+
+.iw-title {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--ink);
+}
+
+.iw-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+}
+
+.iw-x {
+    margin-left: auto;
+    align-self: center;
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    transition: background .15s, color .15s;
+}
+
+.iw-x:hover {
+    background: var(--surface-3);
+    color: var(--ink);
+}
+
+.iw-body {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface-2);
+}
+
+.iw-body iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+@media (max-width: 760px) {
+    .iw-box {
+        width: 100%;
+        height: 100%;
+        border-radius: 0;
+    }
+
+    .iw-sub {
+        display: none;
+    }
+}

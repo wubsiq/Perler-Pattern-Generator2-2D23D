@@ -15,6 +15,16 @@ body.create {
     overflow: hidden;
 }
 
+/* 内嵌在编辑器的"导入处理窗"里：这不该像个独立站点，顶栏直接让位。
+   注意 .topbar 自己有 display:flex，会盖掉 [hidden] 的默认值，必须显式关。 */
+body.is-embed .topbar {
+    display: none;
+}
+
+body.is-embed .flow {
+    padding: 10px 14px 12px;
+}
+
 .create-main {
     flex: 1;
     min-height: 0;

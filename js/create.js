@@ -20,6 +20,11 @@
     const MAX_CELLS = 60000;        // 总格数上限（约 245×245），超了就等比/单边压回来
     const MAX_EDGE = 400;           // 单边格数上限
 
+    // 内嵌模式：编辑器把它装进 iframe 当"导入处理窗口"用。
+    // 差别只有三处：没有顶栏、没有"空白画布"入口、最后一步把结果 postMessage 回父窗口，
+    // 而不是存 sessionStorage 再跳页——用户应该觉得是在画布上盖了一层窗，不是换了个页面。
+    const EMBED = new URLSearchParams(location.search).get('embed') === '1';
+
     const PALETTE_LABELS = {
         mard221: 'Mard 221 色',
         mard291: 'Mard 291 色',
@@ -304,7 +309,7 @@
         });
 
         btnBack.disabled = n === 1;
-        btnNext.textContent = n === 3 ? '进入画布' : '下一步';
+        btnNext.textContent = n === 3 ? (EMBED ? '放进画布' : '进入画布') : '下一步';
 
         if (n === 1) renderStep1();
         if (n === 2) renderStep2();
@@ -1391,6 +1396,16 @@
             name: S.srcName.replace(/\.[^.]+$/, '') || '未命名图纸'
         };
 
+        // 内嵌：把图纸交回父窗口，那边关窗 + 进入放置模式，画布一直没离开过视线
+        if (EMBED) {
+            try {
+                window.parent.postMessage({ type: 'perler-doc', doc }, '*');
+            } catch (e) {
+                toast('没法把图纸交回画布，试试从上一步重来');
+            }
+            return;
+        }
+
         try {
             sessionStorage.setItem('perlerDoc', JSON.stringify(doc));
         } catch (e) {
@@ -1433,9 +1448,16 @@
 
     btnReset.addEventListener('click', resetAll);
 
+    // 内嵌时按 Esc = 放弃这次导入：让编辑器把窗口收掉，用户不用去够右上角的叉
+    if (EMBED) {
+        window.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            try { window.parent.postMessage({ type: 'perler-cancel' }, '*'); } catch (_) { }
+        });
+    }
+
     // 拖拽导入
-    let dragDepth = 0;
-    window.addEventListener('dragenter', (e) => {
+    let dragDepth = 0;    window.addEventListener('dragenter', (e) => {
         if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
         dragDepth++;
         dropOverlay.hidden = false;
@@ -1498,6 +1520,19 @@
     /* =========================================================
      * 13. 启动
      * ========================================================= */
+
+    // 内嵌模式下启动：去掉顶栏和"空白画布"，这是编辑器里的一次操作，不是开新页面
+    if (EMBED) {
+        document.body.classList.add('is-embed');
+        const bar = document.querySelector('.topbar');
+        if (bar) bar.hidden = true;
+        const blank = $('btnBlank');
+        if (blank) blank.hidden = true;
+        const head = document.querySelector('.entry-head p');
+        if (head) head.textContent = '导入一张图片，走完裁切 · 像素化 · 拼豆化，再放进画布';
+        const h1 = document.querySelector('.entry-head h1');
+        if (h1) h1.textContent = '选一张图开始';
+    }
 
     // 自动化测试用的只读钩子（带 ?debug 才挂，正式页面不暴露）
     if (location.search.includes('debug')) {
