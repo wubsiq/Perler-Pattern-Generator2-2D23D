@@ -4086,3 +4086,83 @@ body.editor {
         display: none;
     }
 }
+
+/* =========================================================
+ * 实例面板 · 厚度
+ *
+ * 拼豆的主物体要厚度：同一张图纸叠几层。这里只给「几层 + 往哪边叠」，
+ * 落地的两件事（2D 平铺多出的图纸、3D 里的 z 偏移）由 thicken3d 一次做完。
+ * ========================================================= */
+
+.inst-thick {
+    margin-top: 2px;
+}
+
+.inst-thickrow {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+}
+
+/* 层数输入复用 XYZ 那套轴条，只是左边字母换成 N —— 视觉上跟上面的坐标是一伙的 */
+.inst-thickrow .inst-axis {
+    flex: none;
+    width: 62px;
+}
+
+.inst-segs {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: #F5F6F9;
+    box-shadow: inset 0 0 0 1px rgba(20, 22, 26, .07);
+}
+
+.inst-segs button {
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: #6B7280;
+    font: 600 11.5px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+}
+
+.inst-segs button:hover {
+    background: rgba(20, 22, 26, .05);
+    color: var(--ink);
+}
+
+.inst-segs button.is-on {
+    background: #fff;
+    color: #5445D8;
+    box-shadow: 0 1px 2px rgba(20, 22, 26, .1);
+}
+
+.inst-plan {
+    margin: 7px 0 0;
+    min-height: 15px;
+    color: #8A909B;
+    font-size: 11px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.inst-plan.is-warn {
+    color: #B4794A;
+}
+
+.inst-btn-wide {
+    width: 100%;
+    margin-top: 6px;
+    padding: 7px 0;
+    background: #EDEAFF;
+    color: #4A3CB8;
+}
+
+.inst-btn-wide:hover {
+    background: #E2DDFF;
+}

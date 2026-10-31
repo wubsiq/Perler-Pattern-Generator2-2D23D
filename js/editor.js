@@ -839,6 +839,123 @@
         return true;
     }
 
+    /* ---------------------------------------------------------
+     * 变厚：一块板 → N 块板沿法线叠起来
+     *
+     * 用户要的是"主物体 + 一堆配件"里的主物体：同一张图纸叠几层做出厚度。
+     * 2D 是平铺布局，所以叠厚必须拆成两件事同时做：
+     *   ① 2D —— 复制 N-1 张图纸，findFreeSpot 并排到空位（不压原件）
+     *   ② 3D —— 用 local.pos 把这些副本"拉回"原板正上/正下方
+     *
+     * ② 能成立是因为 3D 世界坐标 = 2D 摆放中心 + local.pos（见 worldOf3d）。
+     * 2D 挪多远都无所谓，local.pos 反向抵消掉就行。这不是 hack，是 local.pos
+     * 本来的语义 —— G 抓取写的也是同一份东西。
+     *
+     * 叠层方向沿"板自己的局部 z 轴"而不是世界 z：板子要是被转过来当侧壁，
+     * 往上叠应该沿它自己的法线走。旋转顺序与 editor3d 一致：T · Rz · Ry · Rx。
+     * --------------------------------------------------------- */
+
+    const THICK_MAX = 32;           // 32 层 = 16cm，再厚就不像拼豆了
+
+    /** 局部 +Z 在世界里的方向：Rz·Ry·Rx 作用在 (0,0,1) 上 */
+    function localZAxis(rot) {
+        const rx = rot[0] || 0, ry = rot[1] || 0, rz = rot[2] || 0;
+        // Rx 转 (0,0,1) → (0, -sin rx, cos rx)；再 Ry、再 Rz
+        const y1 = -Math.sin(rx), z1 = Math.cos(rx);
+        const x2 = z1 * Math.sin(ry), y2 = y1, z2 = z1 * Math.cos(ry);
+        return [
+            x2 * Math.cos(rz) - y2 * Math.sin(rz),
+            x2 * Math.sin(rz) + y2 * Math.cos(rz),
+            z2
+        ];
+    }
+
+    /** 世界 XY 与这块重合的板有几块（含自己）——面板上显示"这一叠现在几层" */
+    function stackedCountOf(r) {
+        if (!r) return 0;
+        const w = worldOf3d(r);
+        return W.regions.filter(o => {
+            const v = worldOf3d(o);
+            return Math.abs(v[0] - w[0]) < 0.5 && Math.abs(v[1] - w[1]) < 0.5;
+        }).length;
+    }
+
+    /** 每层相对原板的 z 偏移。center 时原板居中，所以偏移成对出现 */
+    function thickOffsets(n, mode) {
+        const out = [];
+        if (mode === 'down') {
+            for (let k = 1; k < n; k++) out.push(-k);
+        } else if (mode === 'center') {
+            const half = (n - 1) / 2;
+            for (let k = 1; k <= half; k++) { out.push(k); out.push(-k); }
+        } else {
+            for (let k = 1; k < n; k++) out.push(k);
+        }
+        return out;
+    }
+
+    /** 层名：帽顶 → 帽顶 #2 / #3。剥尾号再拼，免得对第 2 层再变厚堆成 #2 #3#3 */
+    function layerNameOf(name, k) {
+        const base = String(name || '图纸').replace(/\s*#\d+$/, '').trim() || '图纸';
+        return base + ' #' + k;
+    }
+
+    /**
+     * 把选中的板变成 n 层。返回新建的区域数组（失败返回 null）。
+     * mode: 'up' 沿 +Z 加 / 'down' 沿 -Z 加 / 'center' 原板居中、上下对分
+     */
+    function thicken3d(n, mode) {
+        const base = view3d.picked != null ? regionById(view3d.picked) : null;
+        if (!base) { toast('先在画面里选一块板'); return null; }
+        if (!base.cells.some(Boolean)) { toast('这块是空板，叠厚没意义'); return null; }
+
+        n = clamp(Math.round(Number(n)) || 2, 2, THICK_MAX);
+        mode = (mode === 'down' || mode === 'center') ? mode : 'up';
+        // 对称居中 = 原板在正中间，1 + 偶数条 = 奇数层。输入偶数就补一层，
+        // 与其让用户对着"4 层却排成不对称"发愣，不如当场纠到能实现的那个值。
+        if (mode === 'center' && n % 2 === 0) n = Math.min(n + 1, THICK_MAX);
+
+        const L0 = local3dOf(base);
+        const rot = L0.rot.slice();
+        const axis = localZAxis(rot);
+        const w0 = worldOf3d(base);
+        const made = [];
+
+        thickOffsets(n, mode).forEach((dz, i) => {
+            const k = i + 2;                        // 原板是第 1 层
+            // 2D：先找空位（findFreeSpot 扫的是 W.regions，刚建的也算占位）
+            const spot = findFreeSpot(base.x, base.y, base.w, base.h);
+            const nr = createRegionRaw(spot.x, spot.y, base.w, base.h,
+                layerNameOf(base.name, k), base.cells);
+            nr.color = base.color;                  // 同一块东西，标签色跟着走
+
+            const L = local3dOf(nr);
+            L.rot = rot.slice();
+            L.flipX = !!L0.flipX;
+            // 目标世界中心 = 原板中心 + 法线 × dz；再减去副本的 2D 中心
+            const c2 = regionCenter3d(nr);
+            L.pos = [
+                w0[0] + axis[0] * dz - c2.x,
+                w0[1] + axis[1] * dz - c2.y,
+                w0[2] + axis[2] * dz
+            ];
+            nr._cacheDirty = true;
+            made.push(nr);
+        });
+
+        // 一条撤销记录盖住整批：逐块 addRegion 会留下 N-1 条历史，
+        // 想退回变厚之前得按 N-1 次 Ctrl+Z
+        snapshot(`变厚 ${n} 层`);
+        sync3dInstances(false);                     // 新块没有 _tex3d，会顺手烘出来
+        renderInstPanel();
+        markDirty();
+        requestRender();
+
+        const dirTxt = mode === 'up' ? '往上叠' : mode === 'down' ? '往下叠' : '上下对称';
+        toast(`「${base.name}」变成 ${n} 层（${dirTxt}）· 2D 里并排多了 ${made.length} 张图纸`);
+        return made;
+    }
+
     /** 复制块落位前翻转：轴 'h' 左右 / 'v' 上下，原位镜像，不建新数组也照样重画预览 */
     function flipStamp(axis) {
         if (!placing || placing.kind !== 'stamp') return false;
@@ -7424,6 +7541,8 @@
         document.querySelectorAll('#instList .inst-row').forEach(row => {
             row.classList.toggle('is-on', row.dataset.id === String(r.id));
         });
+        // 厚度区显示的是"这一叠现在几层"，换选中就得重算
+        syncThickPlan();
     }
 
     function round1(v) {
@@ -7528,6 +7647,51 @@
         const el = $('inst' + k);
         if (el) bindScrub(el.closest('.inst-axis'), el, 'rot');
     });
+    /* ---------------- 厚度控件 ----------------
+     * 输入框里改的是"一共几层"，plan 那行实时算出每层的 z，
+     * 这样"往上叠"到底是往哪边、对称时原板在哪，都不用猜。 */
+    function thickModeNow() {
+        const host = $('instThickMode');
+        const on = host && host.querySelector('button.is-on');
+        return on ? on.getAttribute('data-mode') : 'up';
+    }
+
+    function syncThickPlan() {
+        const nEl = $('instThickN'), planEl = $('instThickPlan'), nowEl = $('instThickNow');
+        if (!nEl || !planEl) return;
+        const r = view3d.picked != null ? regionById(view3d.picked) : null;
+        if (nowEl) nowEl.textContent = r ? '现在 ' + stackedCountOf(r) + ' 层' : '现在 —';
+        if (!r) { planEl.classList.remove('is-warn'); planEl.textContent = '先选一块板'; return; }
+
+        let n = clamp(Math.round(Number(nEl.value)) || 2, 2, THICK_MAX);
+        const mode = thickModeNow();
+        // 对称居中只能是奇数层（原来那块在正中间），偶数当场补一层
+        const snapped = mode === 'center' && n % 2 === 0;
+        if (snapped) n = Math.min(n + 1, THICK_MAX);
+
+        const zs = [0].concat(thickOffsets(n, mode)).sort((a, b) => a - b);
+        const zTxt = zs.map(v => (v > 0 ? '+' : '') + v).join(' / ');
+        planEl.classList.toggle('is-warn', snapped);
+        planEl.innerHTML = (snapped ? '对称要奇数层，按 ' + n + ' 算' : '共 ' + n + ' 层')
+            + ' · 2D 多 ' + (n - 1) + ' 张<br>z = ' + zTxt;
+    }
+
+    $('instThickN').addEventListener('input', syncThickPlan);
+    $('instThickN').addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); $('instThickGo').click(); }
+    });
+    $('instThickMode').addEventListener('click', e => {
+        const b = e.target.closest('button[data-mode]');
+        if (!b) return;
+        $('instThickMode').querySelectorAll('button').forEach(x => {
+            x.classList.toggle('is-on', x === b);
+        });
+        syncThickPlan();
+    });
+    $('instThickGo').addEventListener('click', () => {
+        thicken3d(Number($('instThickN').value), thickModeNow());
+    });
+
     $('instFlip').addEventListener('change', () => {
         const r = view3d.picked != null ? regionById(view3d.picked) : null;
         if (!r) return;
@@ -7937,6 +8101,7 @@
                 nudge3d, rotate3d, flip3d, reset3dTransform,
                 select3d, renderInstPanel, syncInstFields, applyInstField, local3dOf, shadeHex,
                 regionCenter3d, worldOf3d,
+                thicken3d, thickOffsets, localZAxis, stackedCountOf, syncThickPlan, thickModeNow,
                 setAxisView: (a) => view3d.inst && view3d.inst.setAxisView(a),
                 setPerspectiveView: () => view3d.inst && view3d.inst.setPerspectiveView(),
                 gizmoInfo: () => {
