@@ -598,20 +598,20 @@
                         <label class="inst-axis a-z" title="左右拖动改角度（Shift 细调），点一下可以输入数字"><i>Z</i><input class="inst-num" id="instRotZ" type="number" step="15"></label>
                     </div>
 
-                    <div class="inst-sec"><span>厚度</span><em id="instThickNow">现在 1 层</em></div>
+                    <div class="inst-sec"><span>厚度</span><em id="instThickNow">现在共 1 层</em></div>
                     <div class="inst-thick">
                         <div class="inst-thickrow">
-                            <label class="inst-axis a-z" title="一共要几层（含原来这块）">
-                                <i>N</i><input class="inst-num" id="instThickN" type="number" min="2" max="32" step="1" value="2">
+                            <label class="inst-axis a-z" title="再加几层（不含原来这一块）">
+                                <i>+</i><input class="inst-num" id="instThickN" type="number" min="1" max="31" step="1" value="1">
                             </label>
                             <div class="inst-segs" id="instThickMode">
-                                <button type="button" data-mode="up" class="is-on" title="沿板面法线往上加（正面）">向上</button>
-                                <button type="button" data-mode="down" title="往板底方向加（背面）">向下</button>
-                                <button type="button" data-mode="center" title="原来这块居中，上下各加一半（层数取奇数）">对称</button>
+                                <button type="button" data-mode="up" class="is-on" title="沿板面法线往上加（正面），原板留在最底层">向上</button>
+                                <button type="button" data-mode="down" title="往板底方向加（背面），原板落在最顶层">向下</button>
+                                <button type="button" data-mode="center" title="上下各加一半，原板在中间（层数取偶数）">对称</button>
                             </div>
                         </div>
                         <p class="inst-plan" id="instThickPlan">—</p>
-                        <button class="inst-btn inst-btn-wide" id="instThickGo" type="button">变厚</button>
+                        <button class="inst-btn inst-btn-wide" id="instThickGo" type="button">加厚</button>
                     </div>
 
                     <div class="inst-acts">

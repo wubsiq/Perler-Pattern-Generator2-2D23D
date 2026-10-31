@@ -880,16 +880,19 @@
         }).length;
     }
 
-    /** 每层相对原板的 z 偏移。center 时原板居中，所以偏移成对出现 */
+    /**
+     * 每层相对原板的 z 偏移。n 是**新增**层数（原板另算，它在 0 位）。
+     * center 时上下各加 n/2，所以 n 得是偶数才分得匀。
+     */
     function thickOffsets(n, mode) {
         const out = [];
         if (mode === 'down') {
-            for (let k = 1; k < n; k++) out.push(-k);
+            for (let k = 1; k <= n; k++) out.push(-k);
         } else if (mode === 'center') {
-            const half = (n - 1) / 2;
+            const half = Math.floor(n / 2);
             for (let k = 1; k <= half; k++) { out.push(k); out.push(-k); }
         } else {
-            for (let k = 1; k < n; k++) out.push(k);
+            for (let k = 1; k <= n; k++) out.push(k);
         }
         return out;
     }
@@ -901,28 +904,39 @@
     }
 
     /**
-     * 把选中的板变成 n 层。返回新建的区域数组（失败返回 null）。
-     * mode: 'up' 沿 +Z 加 / 'down' 沿 -Z 加 / 'center' 原板居中、上下对分
+     * 给选中的板加层。返回新建的区域数组（失败返回 null）。
+     * n 是**新增**层数，不含原来那块（加 6 层 = 一共 7 层）。
+     * mode: 'up' 沿 +Z 加 / 'down' 沿 -Z 加 / 'center' 上下对分（要偶数，才分得匀）
      */
     function thicken3d(n, mode) {
         const base = view3d.picked != null ? regionById(view3d.picked) : null;
         if (!base) { toast('先在画面里选一块板'); return null; }
         if (!base.cells.some(Boolean)) { toast('这块是空板，叠厚没意义'); return null; }
 
-        n = clamp(Math.round(Number(n)) || 2, 2, THICK_MAX);
         mode = (mode === 'down' || mode === 'center') ? mode : 'up';
-        // 对称居中 = 原板在正中间，1 + 偶数条 = 奇数层。输入偶数就补一层，
-        // 与其让用户对着"4 层却排成不对称"发愣，不如当场纠到能实现的那个值。
-        if (mode === 'center' && n % 2 === 0) n = Math.min(n + 1, THICK_MAX);
+        n = clamp(Math.round(Number(n)) || 1, mode === 'center' ? 2 : 1, THICK_MAX - 1);
+        // 对称 = 新增层上下各分一半，所以新增层数必须是偶数
+        if (mode === 'center' && n % 2 === 1) n = Math.min(n + 1, THICK_MAX - 1);
 
+        // 这块可能已经在一摞里了（叠完再叠），总数得按"现在几层 + 新增几层"算，
+        // 否则面板说"共 2 层"、实际变成 8 层，人就不敢点了
+        const have = stackedCountOf(base);
         const L0 = local3dOf(base);
         const rot = L0.rot.slice();
         const axis = localZAxis(rot);
         const w0 = worldOf3d(base);
+        const offs = thickOffsets(n, mode);
         const made = [];
 
-        thickOffsets(n, mode).forEach((dz, i) => {
-            const k = i + 2;                        // 原板是第 1 层
+        // 整摞对齐：最低那层的底面停在原板原来的高度上。
+        // 不这么干，"向下叠"就一路往下钻进地面网格里 —— 网格是 z≈0 的线，
+        // 深度上比钻下去的板更近，会把板面切成一条条横纹（用户报的"乱码"就是这个）。
+        // 抬起来之后，变厚的板是往上长，不是往地里陷。
+        const lift = -Math.min(0, ...offs);
+        if (lift) L0.pos[2] = (L0.pos[2] || 0) + lift;
+
+        offs.forEach((dz, i) => {
+            const k = i + 2;                        // 原板算第 1 层
             // 2D：先找空位（findFreeSpot 扫的是 W.regions，刚建的也算占位）
             const spot = findFreeSpot(base.x, base.y, base.w, base.h);
             const nr = createRegionRaw(spot.x, spot.y, base.w, base.h,
@@ -932,12 +946,12 @@
             const L = local3dOf(nr);
             L.rot = rot.slice();
             L.flipX = !!L0.flipX;
-            // 目标世界中心 = 原板中心 + 法线 × dz；再减去副本的 2D 中心
+            // 目标世界中心 = 原板中心 + 法线 × dz，整摞再统一抬 lift；减掉副本的 2D 中心
             const c2 = regionCenter3d(nr);
             L.pos = [
                 w0[0] + axis[0] * dz - c2.x,
                 w0[1] + axis[1] * dz - c2.y,
-                w0[2] + axis[2] * dz
+                w0[2] + axis[2] * dz + lift
             ];
             nr._cacheDirty = true;
             made.push(nr);
@@ -945,14 +959,15 @@
 
         // 一条撤销记录盖住整批：逐块 addRegion 会留下 N-1 条历史，
         // 想退回变厚之前得按 N-1 次 Ctrl+Z
-        snapshot(`变厚 ${n} 层`);
+        snapshot(`加厚 ${n} 层`);
         sync3dInstances(false);                     // 新块没有 _tex3d，会顺手烘出来
         renderInstPanel();
         markDirty();
         requestRender();
 
         const dirTxt = mode === 'up' ? '往上叠' : mode === 'down' ? '往下叠' : '上下对称';
-        toast(`「${base.name}」变成 ${n} 层（${dirTxt}）· 2D 里并排多了 ${made.length} 张图纸`);
+        toast(`「${base.name}」${dirTxt} ${n} 层 · 现在共 ${have + n} 层 · 2D 里并排多了 ${n} 张图纸`
+            + (lift ? `（整摞抬高 ${lift} 格，最低层还在原位）` : ''));
         return made;
     }
 
@@ -7648,8 +7663,8 @@
         if (el) bindScrub(el.closest('.inst-axis'), el, 'rot');
     });
     /* ---------------- 厚度控件 ----------------
-     * 输入框里改的是"一共几层"，plan 那行实时算出每层的 z，
-     * 这样"往上叠"到底是往哪边、对称时原板在哪，都不用猜。 */
+     * 输入框里改的是"再加几层"（不含原来那块），plan 那行实时算出最后几层、
+     * 原板落在哪一层、2D 会多几张 —— 这些都不用猜。 */
     function thickModeNow() {
         const host = $('instThickMode');
         const on = host && host.querySelector('button.is-on');
@@ -7660,20 +7675,23 @@
         const nEl = $('instThickN'), planEl = $('instThickPlan'), nowEl = $('instThickNow');
         if (!nEl || !planEl) return;
         const r = view3d.picked != null ? regionById(view3d.picked) : null;
-        if (nowEl) nowEl.textContent = r ? '现在 ' + stackedCountOf(r) + ' 层' : '现在 —';
+        if (nowEl) nowEl.textContent = r ? '现在共 ' + stackedCountOf(r) + ' 层' : '现在 —';
         if (!r) { planEl.classList.remove('is-warn'); planEl.textContent = '先选一块板'; return; }
 
-        let n = clamp(Math.round(Number(nEl.value)) || 2, 2, THICK_MAX);
         const mode = thickModeNow();
-        // 对称居中只能是奇数层（原来那块在正中间），偶数当场补一层
-        const snapped = mode === 'center' && n % 2 === 0;
-        if (snapped) n = Math.min(n + 1, THICK_MAX);
+        let n = clamp(Math.round(Number(nEl.value)) || 1, mode === 'center' ? 2 : 1, THICK_MAX - 1);
+        // 对称 = 新增层上下各分一半，所以新增层数得是偶数
+        const snapped = mode === 'center' && n % 2 === 1;
+        if (snapped) n = Math.min(n + 1, THICK_MAX - 1);
 
-        const zs = [0].concat(thickOffsets(n, mode)).sort((a, b) => a - b);
-        const zTxt = zs.map(v => (v > 0 ? '+' : '') + v).join(' / ');
+        const who = mode === 'up' ? '原板在最底层'
+            : mode === 'down' ? '原板在最顶层'
+                : '原板在中间';
+        // 已经叠过的块再加厚，总数按"现在几层 + 新增"算，别让人以为要变回 2 层
+        const total = stackedCountOf(r) + n;
         planEl.classList.toggle('is-warn', snapped);
-        planEl.innerHTML = (snapped ? '对称要奇数层，按 ' + n + ' 算' : '共 ' + n + ' 层')
-            + ' · 2D 多 ' + (n - 1) + ' 张<br>z = ' + zTxt;
+        planEl.innerHTML = (snapped ? '对称要偶数层，按 ' + n + ' 算' : '加完共 ' + total + ' 层')
+            + ' · 2D 多 ' + n + ' 张<br>' + who + ' · z 0…' + (total - 1);
     }
 
     $('instThickN').addEventListener('input', syncThickPlan);

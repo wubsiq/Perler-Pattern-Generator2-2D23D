@@ -557,6 +557,7 @@
 
         this.items = new Map();     // id -> { id, w, h, buf, tex, hasTex, local, cx, cy, shape, ... }
         this._buildGrid();          // 必须在 items 建好之后（网格范围按实例算）
+        this._gridDirty = false;    // 板换了高度 → 网格要重新定 z（在 render 里统一收）
         this.hoverId = null;
         this.selectedId = null;
 
@@ -630,6 +631,10 @@
             it.shape = info.shape || null;
             it.local = info.local || { pos: [0, 0, 0], rot: [0, 0, 0], flipX: false };
 
+            // 高度变了，地面网格的最低点可能跟着变（见 _buildGrid 里的 Z）
+            var pz = it.local.pos ? (it.local.pos[2] || 0) : 0;
+            if (it._gridZ !== pz) { it._gridZ = pz; this._gridDirty = true; }
+
             // 世界矩阵/逆矩阵在 setInstance 里算好：拾取要拿逆矩阵把射线送进局部空间，
             // 每次点击再重算一遍纯属浪费
             it.model = this._modelOf(it);
@@ -650,6 +655,7 @@
             this.gl.deleteBuffer(it.lineBuf);
             this.gl.deleteTexture(it.tex);
             this.items.delete(id);
+            this._gridDirty = true;      // 最低的那块可能被删掉了
             this._dirty = true;
         },
 
@@ -747,15 +753,20 @@
             var gl = this.gl;
             var items = Array.from(this.items.values());
             var x0 = -20, x1 = 20, y0 = -20, y1 = 20;
+            var zLow = 0;
             if (items.length) {
                 x0 = Infinity; x1 = -Infinity; y0 = Infinity; y1 = -Infinity;
                 items.forEach(it => {
                     var p = it.local && it.local.pos ? it.local.pos : [0, 0, 0];
                     x0 = Math.min(x0, it.cx + p[0] - it.w / 2); x1 = Math.max(x1, it.cx + p[0] + it.w / 2);
                     y0 = Math.min(y0, it.cy + p[1] - it.h / 2); y1 = Math.max(y1, it.cy + p[1] + it.h / 2);
+                    // 板可能被摆到地面以下（G 抓取往下拖、或者对称加层）。网格要跟着沉，
+                    // 否则这条线在深度上比板更近，会把板面切成一条条横纹 —— 看着像渲染坏了。
+                    zLow = Math.min(zLow, p[2] || 0);
                 });
             }
-            var STEP = 5, MAJOR = 25, PAD = 22, Z = -0.02;
+            var STEP = 5, MAJOR = 25, PAD = 22, Z = Math.max(zLow, -1e4) - 0.02;
+            this.gridZ = Z;             // 调试/测试看：网格沉到哪了
             var gx0 = Math.floor((x0 - PAD) / MAJOR) * MAJOR, gx1 = Math.ceil((x1 + PAD) / MAJOR) * MAJOR;
             var gy0 = Math.floor((y0 - PAD) / MAJOR) * MAJOR, gy1 = Math.ceil((y1 + PAD) / MAJOR) * MAJOR;
 
@@ -1430,6 +1441,9 @@
             var c = this.canvas;
             if (!c.clientWidth || !c.clientHeight) { this._dirty = false; return; }
             this.resize();
+            // 板被抬到别的高度后，地面网格得跟着重新定 z，不然它会把板面切成条纹。
+            // 拖拽时 setInstance 每帧都调，所以这里统一收一次，不在 setInstance 里直接重建。
+            if (this._gridDirty) { this._gridDirty = false; this._buildGrid(); }
 
             gl.viewport(0, 0, c.width, c.height);
             // 清成全透明：3D 里没有「纸张」，背景就是页面本身。
