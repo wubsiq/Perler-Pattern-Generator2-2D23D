@@ -1491,10 +1491,16 @@
                 gl.uniform1f(L.uHover, hover);
                 gl.uniform1f(L.uHasTex, it.hasTex ? 1 : 0);
 
+                // 镜像（mScale(-1,1,1)）会把三角形绕序整个翻反：顶面本该是正面，
+                // 镜像后判成背面被 CULL_FACE 剔掉，屏幕上只剩压暗的底面纯色横条 ——
+                // 看着就像渲染炸了。所以镜像的实例把正面判据一起翻过来。
+                gl.frontFace(it.local && it.local.flipX ? gl.CW : gl.CCW);
+
                 self._bindAttribs(it.buf);
                 gl.bindTexture(gl.TEXTURE_2D, it.tex);
                 if (it.count) gl.drawArrays(gl.TRIANGLES, 0, it.count);
             });
+            gl.frontFace(gl.CCW);       // 后面还有描边/虚框要画，别把状态漏出去
 
             // ---- 空区域：只剩一圈虚框 ----
             // 全空的区域按「空位不生成几何」就没有任何东西了，用户会以为区域丢了；

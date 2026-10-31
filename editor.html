@@ -943,9 +943,11 @@
     <script src="modules/InfoPaperManager.js"></script>
     <!-- 成品预览渲染（v1 的物理烫效果，独立模块）。纹理 318KB，点「预览成品」时才拉 --> 
     <script src="js/ironPreview.js"></script>
-    <script src="js/editor3d.js"></script>
-    <script src="js/worldstore.js"></script>
-    <script src="js/editor.js"></script>
+    <!-- ?v= 是防缓存用的：改了这几个 js 就把版本号往上推一位。
+         没有它浏览器可能还跑着上一版的代码，改完看不到变化最容易误判成"没修好"。 -->
+    <script src="js/editor3d.js?v=20261031b"></script>
+    <script src="js/worldstore.js?v=20261031b"></script>
+    <script src="js/editor.js?v=20261031b"></script>
 </body>
 
 </html>

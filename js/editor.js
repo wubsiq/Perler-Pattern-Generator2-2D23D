@@ -881,20 +881,54 @@
     }
 
     /**
-     * 每层相对原板的 z 偏移。n 是**新增**层数（原板另算，它在 0 位）。
-     * center 时上下各加 n/2，所以 n 得是偶数才分得匀。
+     * 算出「再加 n 层」会落在哪些位置。
+     *
+     * 基准是**整摞**，不是点中的那一块 —— 这是踩过的坑：
+     * 叠了 4 层后选中第 2 层再加 3 层，如果以第 2 层为基准算偏移，
+     * 新增层会落在 z=2/3/4，和已有的 z=2/3 完全重合；两个面同深度，
+     * 深度测试交替通过，板面上就会出现花斑/条纹。连点两次「加厚」更糟。
+     *
+     * 现在一律从这一摞的两头往外加，永远不和已有层重合。
+     * 返回 offs（相对选中板的投影偏移）、lift（整摞要抬多高）、have（现有几层）。
      */
-    function thickOffsets(n, mode) {
-        const out = [];
+    function thickPlanOf(base, n, mode) {
+        const L0 = local3dOf(base);
+        const axis = localZAxis(L0.rot);
+        const w0 = worldOf3d(base);
+        const projBase = w0[0] * axis[0] + w0[1] * axis[1] + w0[2] * axis[2];
+
+        // 这一摞 = 世界 XY 与它重合的板（含自己）
+        const stack = [];
+        let lo = projBase, hi = projBase;
+        W.regions.forEach(o => {
+            const v = worldOf3d(o);
+            if (Math.abs(v[0] - w0[0]) < 0.5 && Math.abs(v[1] - w0[1]) < 0.5) {
+                stack.push(o);
+                const p = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+                if (p < lo) lo = p;
+                if (p > hi) hi = p;
+            }
+        });
+
+        const offs = [];
+        const upDz = hi - projBase, dnDz = lo - projBase;
         if (mode === 'down') {
-            for (let k = 1; k <= n; k++) out.push(-k);
+            for (let k = 1; k <= n; k++) offs.push(dnDz - k);
         } else if (mode === 'center') {
             const half = Math.floor(n / 2);
-            for (let k = 1; k <= half; k++) { out.push(k); out.push(-k); }
+            for (let k = 1; k <= half; k++) { offs.push(upDz + k); offs.push(dnDz - k); }
         } else {
-            for (let k = 1; k <= n; k++) out.push(k);
+            for (let k = 1; k <= n; k++) offs.push(upDz + k);
         }
-        return out;
+
+        // 整摞对齐：加完不能有板钻到地面以下（地面网格会穿进板面）。
+        // 抬升按世界 z 算，因为地面是世界的水平面，不是板的局部面。
+        let lowest = Infinity;
+        stack.forEach(o => { lowest = Math.min(lowest, worldOf3d(o)[2]); });
+        offs.forEach(dz => { lowest = Math.min(lowest, w0[2] + axis[2] * dz); });
+        const lift = lowest < 0 ? -lowest : 0;
+
+        return { offs, lift, have: stack.length, stack };
     }
 
     /** 层名：帽顶 → 帽顶 #2 / #3。剥尾号再拼，免得对第 2 层再变厚堆成 #2 #3#3 */
@@ -918,25 +952,30 @@
         // 对称 = 新增层上下各分一半，所以新增层数必须是偶数
         if (mode === 'center' && n % 2 === 1) n = Math.min(n + 1, THICK_MAX - 1);
 
-        // 这块可能已经在一摞里了（叠完再叠），总数得按"现在几层 + 新增几层"算，
-        // 否则面板说"共 2 层"、实际变成 8 层，人就不敢点了
-        const have = stackedCountOf(base);
+        // 这块可能已经在一摞里了（叠完再叠）。基准一律取整摞的两头，
+        // 所以点的是哪一层都一样，新增层永远落在外面，不会和已有层重合。
+        const plan = thickPlanOf(base, n, mode);
+        const have = plan.have;
+        const offs = plan.offs;
+        const lift = plan.lift;
         const L0 = local3dOf(base);
         const rot = L0.rot.slice();
         const axis = localZAxis(rot);
         const w0 = worldOf3d(base);
-        const offs = thickOffsets(n, mode);
         const made = [];
 
-        // 整摞对齐：最低那层的底面停在原板原来的高度上。
-        // 不这么干，"向下叠"就一路往下钻进地面网格里 —— 网格是 z≈0 的线，
-        // 深度上比钻下去的板更近，会把板面切成一条条横纹（用户报的"乱码"就是这个）。
-        // 抬起来之后，变厚的板是往上长，不是往地里陷。
-        const lift = -Math.min(0, ...offs);
-        if (lift) L0.pos[2] = (L0.pos[2] || 0) + lift;
+        // 要抬的时候整摞一起抬 —— 只抬 base 会让摞里的其它层留在原地，
+        // 于是又造出重合层（深度打架 → 板面花斑）
+        if (lift) {
+            plan.stack.forEach(o => {
+                const L = local3dOf(o);
+                L.pos[2] = (L.pos[2] || 0) + lift;
+            });
+            w0[2] += lift;
+        }
 
         offs.forEach((dz, i) => {
-            const k = i + 2;                        // 原板算第 1 层
+            const k = have + 1 + i;                 // 沿着这一摞接着编号，不从头数
             // 2D：先找空位（findFreeSpot 扫的是 W.regions，刚建的也算占位）
             const spot = findFreeSpot(base.x, base.y, base.w, base.h);
             const nr = createRegionRaw(spot.x, spot.y, base.w, base.h,
@@ -946,12 +985,12 @@
             const L = local3dOf(nr);
             L.rot = rot.slice();
             L.flipX = !!L0.flipX;
-            // 目标世界中心 = 原板中心 + 法线 × dz，整摞再统一抬 lift；减掉副本的 2D 中心
+            // 目标世界中心 = base 中心 + 法线 × dz（lift 已经并进 w0），减掉副本的 2D 中心
             const c2 = regionCenter3d(nr);
             L.pos = [
                 w0[0] + axis[0] * dz - c2.x,
                 w0[1] + axis[1] * dz - c2.y,
-                w0[2] + axis[2] * dz + lift
+                w0[2] + axis[2] * dz
             ];
             nr._cacheDirty = true;
             made.push(nr);
@@ -7684,14 +7723,22 @@
         const snapped = mode === 'center' && n % 2 === 1;
         if (snapped) n = Math.min(n + 1, THICK_MAX - 1);
 
-        const who = mode === 'up' ? '原板在最底层'
-            : mode === 'down' ? '原板在最顶层'
-                : '原板在中间';
-        // 已经叠过的块再加厚，总数按"现在几层 + 新增"算，别让人以为要变回 2 层
-        const total = stackedCountOf(r) + n;
+        // 落点按「整摞」算，不是按点中的那一块 —— 点中间某层再加厚，
+        // 新层会接在这一摞的外面，不会和已有层重合（重合会出花斑）
+        const plan = thickPlanOf(r, n, mode);
+        const total = plan.have + n;
+        const w0 = worldOf3d(r), axis = localZAxis(local3dOf(r).rot);
+        const zs = plan.offs.map(dz => w0[2] + axis[2] * dz + plan.lift)
+            .concat(plan.stack.map(o => worldOf3d(o)[2] + plan.lift));
+        const fz = v => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1));
+        const zTxt = fz(Math.min.apply(null, zs)) + '…' + fz(Math.max.apply(null, zs));
+
+        const who = mode === 'up' ? '接在这一摞顶上'
+            : mode === 'down' ? '接在这一摞底下'
+                : '两头各加一半（原板不动）';
         planEl.classList.toggle('is-warn', snapped);
         planEl.innerHTML = (snapped ? '对称要偶数层，按 ' + n + ' 算' : '加完共 ' + total + ' 层')
-            + ' · 2D 多 ' + n + ' 张<br>' + who + ' · z 0…' + (total - 1);
+            + ' · 2D 多 ' + n + ' 张<br>' + who + ' · z ' + zTxt;
     }
 
     $('instThickN').addEventListener('input', syncThickPlan);
@@ -8119,7 +8166,7 @@
                 nudge3d, rotate3d, flip3d, reset3dTransform,
                 select3d, renderInstPanel, syncInstFields, applyInstField, local3dOf, shadeHex,
                 regionCenter3d, worldOf3d,
-                thicken3d, thickOffsets, localZAxis, stackedCountOf, syncThickPlan, thickModeNow,
+                thicken3d, thickPlanOf, localZAxis, stackedCountOf, syncThickPlan, thickModeNow,
                 setAxisView: (a) => view3d.inst && view3d.inst.setAxisView(a),
                 setPerspectiveView: () => view3d.inst && view3d.inst.setPerspectiveView(),
                 gizmoInfo: () => {
