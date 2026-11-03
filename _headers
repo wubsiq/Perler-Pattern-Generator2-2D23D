@@ -39,6 +39,17 @@
 /*.json
   Cache-Control: public, max-age=2592000, immutable
 
+# 主页数据会被管理页随时改写，短缓存就够，
+# 不能沿用上面的 30 天（改了布局用户一个月看不见）
+/data/home.json
+  Cache-Control: public, max-age=60
+
+/data/gallery-home.json
+  Cache-Control: public, max-age=300
+
+/data/gallery-all.json
+  Cache-Control: public, max-age=300
+
 /sample-patterns.json
   Cache-Control: no-cache
 

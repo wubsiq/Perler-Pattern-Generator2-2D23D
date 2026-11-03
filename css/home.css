@@ -1,71 +1,193 @@
 /* =============================================================
- * home.css — 主页
- * 只有一个主张和一个按钮，别加别的。
+ * home.css — 主页（图纸墙 / 更多图纸 / 我的图纸）
+ *
+ * 三页共用。首页不滚动，图纸按 home.json 的格坐标绝对定位；
+ * 列表页正常滚动。
  * ============================================================= */
 
+/* ---------------- 通用 ---------------- */
+
 body.home {
-    display: flex;
-    flex-direction: column;
-    background: #FCFBFE;
+    height: 100vh;
     overflow: hidden;
+    background: var(--bg);
 }
 
+body.home-list {
+    min-height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--bg);
+}
+
+/* 背景图纸平铺层（由 JS 按 home.json 设置） */
+.home-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background-repeat: repeat;
+    background-position: 0 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .35s var(--ease);
+}
+
+/* 边缘压暗：四周压下去、中间留亮，中心文案才读得清 */
+.home-bg-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .35s var(--ease);
+    background: radial-gradient(ellipse 70% 60% at 50% 46%, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .55) 62%, rgba(0, 0, 0, .95) 100%);
+}
+
+/* 极淡点阵，给纯色底一点肌理 */
+.home-grain {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: radial-gradient(rgba(20, 22, 26, .055) 1px, transparent 1px);
+    background-size: 22px 22px;
+    mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 68%);
+    -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 68%);
+}
+
+/* ---------------- 顶栏 + 右侧导航 ---------------- */
+
 .home-topbar {
-    background: transparent;
-    border-bottom: 0;
     position: absolute;
     inset: 0 0 auto 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 18px 26px;
+    background: transparent;
+    border-bottom: 0;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
 
-.home-main {
-    flex: 1;
-    display: grid;
-    place-items: center;
+body.home-list .home-topbar {
+    position: sticky;
+    background: rgba(251, 250, 253, .82);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+}
+
+/* 首页顶栏是一条横跨整屏的透明条，它 z 比图纸墙高，
+   会整条拦住最上排图纸的点击（图纸中心落在 y=0 时完全点不到）。
+   所以只让真正可点的链接接事件，空白区域放行给图纸。 */
+body.home .home-topbar {
+    pointer-events: none;
+}
+
+body.home .home-topbar a {
+    pointer-events: auto;
+}
+
+.home-nav {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.home-nav a {
     position: relative;
-    padding: 80px 24px 40px;
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 0 14px;
+    border-radius: var(--r-full);
+    font-size: 13.5px;
+    font-weight: 550;
+    color: var(--ink-2);
+    letter-spacing: .01em;
+    transition: color .16s var(--ease), background .16s var(--ease);
+    white-space: nowrap;
+}
+
+.home-nav a:hover {
+    color: var(--ink);
+    background: rgba(20, 22, 26, .045);
+}
+
+.home-nav a.is-on {
+    color: var(--brand);
+    background: var(--brand-soft);
+}
+
+/* ---------------- 首页：图纸墙 ---------------- */
+
+.home-stage {
+    position: relative;
+    height: 100vh;
+    width: 100%;
+}
+
+.home-wall {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
     overflow: hidden;
 }
 
-/* 柔和光晕 */
-.home-glow {
+/* 一张图纸：位置和尺寸都按格坐标算，跟着视口缩放 */
+.home-piece {
     position: absolute;
-    width: min(880px, 120vw);
-    height: min(880px, 120vw);
-    border-radius: 50%;
-    background:
-        radial-gradient(circle at 50% 50%, rgba(108, 76, 241, .13) 0%, rgba(108, 76, 241, .05) 38%, transparent 66%);
-    filter: blur(6px);
-    pointer-events: none;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -54%);
+    left: calc(var(--x) * 100%);
+    top: calc(var(--y) * 100%);
+    width: calc(var(--w) * 100%);
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+    z-index: var(--z, 1);
+    transition: transform .32s var(--ease), filter .32s var(--ease);
+    will-change: transform;
 }
 
-/* 点阵底纹 */
-.home-main::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background-image: radial-gradient(rgba(20, 22, 26, .07) 1px, transparent 1px);
-    background-size: 22px 22px;
-    mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 62%);
-    -webkit-mask-image: radial-gradient(circle at 50% 46%, #000 0%, transparent 62%);
-    pointer-events: none;
+.home-piece img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 16px 24px rgba(20, 22, 26, .18));
+    animation: piece-in .6s var(--ease-out) both;
+    animation-delay: var(--delay, 0ms);
 }
 
-.home-content {
-    position: relative;
-    text-align: center;
-    max-width: 620px;
-    animation: home-in .7s var(--ease-out) both;
+/* 悬浮抬起：必须压过所有兄弟图纸。
+   管理端拖拽/新增会不断累加 z（现在已经到 28、30 这种），
+   所以不能写死 20，要用「自身 z + 100」——相对抬升，永远不会被边上盖住。
+   .home-wall 自己是一个 z-index:1 的层叠上下文，抬多高都不会盖到顶栏和中心文案。 */
+.home-piece:hover,
+.home-piece:focus-visible {
+    transform: translate(-50%, -54%) rotate(calc(var(--rot) * .35)) scale(1.05);
+    z-index: calc(var(--z, 1) + 100);
 }
 
-@keyframes home-in {
+.home-piece.is-clickable {
+    cursor: pointer;
+}
+
+.home-piece.is-clickable:focus-visible {
+    outline: 2px solid #6c4cf1;
+    outline-offset: 6px;
+    border-radius: 4px;
+}
+
+.home-piece:hover img {
+    filter: drop-shadow(0 22px 34px rgba(20, 22, 26, .22));
+}
+
+@keyframes piece-in {
     from {
         opacity: 0;
-        transform: translateY(14px);
+        transform: translateY(10px) scale(.96);
     }
 
     to {
@@ -74,34 +196,65 @@ body.home {
     }
 }
 
+/* ---------------- 首页：中心文案 ---------------- */
+
+.home-center {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 10;
+    width: min(620px, calc(100vw - 48px));
+    text-align: center;
+    /* 文案块比图纸墙高一层，那块矩形会把底下图纸的点击吃掉。
+       除了按钮，其余都只是字，放行事件。 */
+    pointer-events: none;
+    animation: home-in .7s var(--ease-out) both;
+}
+
+.home-cta {
+    pointer-events: auto;
+}
+
+@keyframes home-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, calc(-50% + 14px));
+    }
+
+    to {
+        opacity: 1;
+        transform: translate(-50%, -50%);
+    }
+}
+
 .home-title {
-    font-size: clamp(2rem, 5.4vw, 3.45rem);
+    font-size: clamp(2rem, 4.6vw, 3.3rem);
     line-height: 1.16;
     font-weight: 800;
     letter-spacing: -.035em;
     color: var(--ink);
-    margin-bottom: 20px;
+    margin-bottom: 18px;
 }
 
 .home-sub {
-    font-size: clamp(.92rem, 1.6vw, 1.05rem);
+    font-size: clamp(.9rem, 1.5vw, 1.02rem);
     color: var(--ink-3);
     letter-spacing: .16em;
-    margin-bottom: 42px;
+    margin-bottom: 38px;
     font-weight: 500;
 }
 
-/* 主按钮 */
 .home-cta {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    height: 56px;
-    padding: 0 34px;
+    height: 54px;
+    padding: 0 32px;
     border-radius: var(--r-md);
     background: var(--brand);
     color: #fff;
-    font-size: 16.5px;
+    font-size: 16px;
     font-weight: 650;
     letter-spacing: .01em;
     box-shadow: 0 8px 26px rgba(108, 76, 241, .32), 0 2px 6px rgba(108, 76, 241, .2);
@@ -127,66 +280,241 @@ body.home {
 }
 
 .home-note {
-    margin-top: 22px;
+    margin-top: 20px;
     font-size: 12.5px;
     color: var(--ink-4);
 }
 
-/* 右下角像素装饰 */
-.home-deco {
-    position: absolute;
-    right: 6%;
-    bottom: 8%;
+/* ---------------- 列表页（更多图纸 / 我的图纸）---------------- */
+
+.list-main {
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 30px 26px 90px;
+}
+
+.list-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 22px;
+}
+
+.list-head h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--ink);
+}
+
+.list-head p {
+    font-size: 13px;
+    color: var(--ink-3);
+}
+
+.list-grid {
     display: grid;
-    grid-template-columns: repeat(3, 15px);
-    gap: 5px;
-    opacity: .8;
-    pointer-events: none;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 16px;
 }
 
-.home-deco span {
-    width: 15px;
-    height: 15px;
-    border-radius: 3px;
-    background: var(--brand);
-    opacity: calc(.1 + var(--i) * .085);
-    animation: deco-float 5.5s var(--ease) infinite;
-    animation-delay: calc(var(--i) * .13s);
+.list-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 10px 11px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    cursor: pointer;
+    transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s var(--ease);
 }
 
-.home-deco span:nth-child(5) {
-    background: #F0A93C;
+.list-card:hover {
+    transform: translateY(-3px);
+    border-color: var(--line-3);
+    box-shadow: 0 12px 26px rgba(20, 22, 26, .09);
 }
 
-@keyframes deco-float {
+.list-card img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    border-radius: var(--r-sm);
+    background: var(--surface-2);
+}
 
-    0%,
-    100% {
-        transform: translateY(0);
+.list-card .meta {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.list-empty {
+    grid-column: 1 / -1;
+    padding: 70px 20px;
+    text-align: center;
+    color: var(--ink-3);
+    font-size: 13.5px;
+}
+
+.skeleton-card {
+    border-radius: var(--r-md);
+    background: linear-gradient(100deg, var(--surface-2) 30%, var(--surface-3) 50%, var(--surface-2) 70%);
+    background-size: 220% 100%;
+    aspect-ratio: .82;
+    animation: sk 1.3s linear infinite;
+}
+
+@keyframes sk {
+    from {
+        background-position: 120% 0;
     }
 
-    50% {
-        transform: translateY(-5px);
+    to {
+        background-position: -120% 0;
     }
 }
 
-@media (max-width: 640px) {
-    .home-main {
-        padding: 96px 22px 60px;
+/* 查看大图 */
+.lb {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 40px;
+    background: rgba(12, 13, 16, .74);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+.lb.is-on {
+    display: flex;
+}
+
+.lb img {
+    max-width: min(84vw, 720px);
+    max-height: 78vh;
+    object-fit: contain;
+    border-radius: var(--r-md);
+    background: #fff;
+}
+
+.lb-meta {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 26px;
+    text-align: center;
+    color: rgba(255, 255, 255, .72);
+    font-size: 12.5px;
+    letter-spacing: .04em;
+}
+
+/* ---------------- 窄屏 ---------------- */
+
+@media (max-width: 900px) {
+
+    .home-topbar {
+        padding: 14px 16px;
+    }
+
+    .home-nav a {
+        height: 32px;
+        padding: 0 10px;
+        font-size: 12.5px;
+    }
+
+    .home-center {
+        width: min(520px, calc(100vw - 40px));
     }
 
     .home-sub {
         letter-spacing: .1em;
-        margin-bottom: 34px;
+        margin-bottom: 30px;
     }
 
     .home-cta {
-        height: 52px;
-        padding: 0 28px;
-        font-size: 15.5px;
+        height: 50px;
+        padding: 0 26px;
+        font-size: 15px;
     }
 
-    .home-deco {
+    .list-main {
+        padding: 20px 16px 70px;
+    }
+
+    .list-grid {
+        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+        gap: 11px;
+    }
+}
+
+@media (max-width: 640px) {
+    .home-title {
+        font-size: 1.95rem;
+    }
+
+    .home-nav a {
+        padding: 0 9px;
+        font-size: 12px;
+    }
+
+    .list-head h1 {
+        font-size: 19px;
+    }
+}
+
+/* 小屏最容易挤爆的是顶栏：品牌字让位给导航，三个入口一个都不能掉 */
+@media (max-width: 520px) {
+    .home-topbar {
+        padding: 12px 14px;
+        gap: 8px;
+    }
+
+    .home-topbar .topbar-brand>span:not(.brand-mark) {
         display: none;
+    }
+
+    .home-nav {
+        gap: 2px;
+    }
+
+    .home-nav a {
+        height: 30px;
+        padding: 0 8px;
+        font-size: 11.5px;
+    }
+
+    .home-center {
+        width: calc(100vw - 32px);
+    }
+
+    .home-title {
+        font-size: 1.72rem;
+    }
+
+    .home-sub {
+        font-size: .82rem;
+        letter-spacing: .06em;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .home-piece img,
+    .home-center {
+        animation: none;
+    }
+
+    .home-piece {
+        transition: none;
     }
 }

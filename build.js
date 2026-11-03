@@ -207,3 +207,13 @@ console.log(`总压缩后大小: ${totalOutput.toFixed(1)} KB`);
 console.log(`总压缩比: ${totalRatio}% (节省 ${(100 - parseFloat(totalRatio)).toFixed(1)}%)`);
 console.log(`HTTP 请求数: ${jsFiles.length + cssFiles.length} → 2`);
 console.log('===============================');
+
+// 主页图纸数据：从 sample-patterns.json 派生首屏和全量两份
+// 顺序放在最后，确保管理页刚改过的图纸能被带上
+console.log('\n========== 派生主页图纸数据 ==========');
+try {
+    require('./tools/build-gallery')();
+} catch (e) {
+    console.error('[gallery] 派生失败:', e.message);
+    process.exitCode = 1;
+}
