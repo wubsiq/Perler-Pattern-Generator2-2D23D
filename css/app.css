@@ -185,6 +185,23 @@ a {
     flex: none;
 }
 
+/* 版本号：紧跟在品牌名后面，小号灰字，不抢眼 */
+.brand-ver {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .01em;
+    line-height: 1;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+    /* 品牌名是 15px 粗体，版本号往下压一点视觉上才和基线齐 */
+    transform: translateY(1px);
+}
+
+.brand-ver[hidden] {
+    display: none;
+}
+
 .topbar-spacer {
     flex: 1;
 }

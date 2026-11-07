@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>开始做图 · 拼豆图纸</title>
-    <link rel="stylesheet" href="css/app.css">
+    <link rel="stylesheet" href="css/app.css?v=20261103a">
     <link rel="stylesheet" href="css/create.css">
 </head>
 
@@ -14,7 +14,8 @@
     <header class="topbar">
         <a class="topbar-brand" href="index.html">
             <span class="brand-mark">拼</span>
-            <span>拼豆图纸</span>
+            <span>豆师傅</span>
+            <span class="brand-ver" data-app-version></span>
         </a>
         <div class="topbar-spacer"></div>
         <button class="btn btn-ghost btn-sm" id="btnReset" hidden>重新开始</button>
@@ -120,6 +121,7 @@
     <input type="file" id="fileInput" accept="image/*" hidden>
 
     <!-- 核心算法复用 v1（纯函数，未改动） -->
+    <script src="js/version.js?v=20261103a"></script>
     <script src="js/colors.js"></script>
     <script src="js/colorUtils.js"></script>
     <script src="js/create.js"></script>

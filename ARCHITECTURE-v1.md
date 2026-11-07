@@ -1,5 +1,9 @@
 # 豆师傅 v1 架构地图
 
+> ⚠️ 2026-11-03：`js/app.js`、`workbench.html`、`circular.html` 以及 esbuild 打包产物
+> （`js/bundle.*.min.js`、`css/style.*.min.css`）已从仓库删除。本文档仅作 v1 历史对照，
+> 里面提到的文件路径大多已不存在。当前站点入口：index / create / editor / more / mine / focus。
+
 > 2026-10-24 从 `模块划分/README.md` 抢救保留。原目录里那 45 个 js / 17 个 md 副本
 > 已与 `js/`、`mixins/` 实际源码漂移，全部清除；只留这张功能域与行号地图。
 >

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://dsf666.pages.dev/sitemap.xml
+Sitemap: https://dsf3d.pages.dev/sitemap.xml
