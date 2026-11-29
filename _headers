@@ -2,10 +2,14 @@
 # 结合性能优化与安全策略
 
 # 全局安全头
+# 注意：X-Frame-Options 不能是 DENY。编辑器的「导入图片 → 打开处理窗口」
+# 是把同源的 create.html?embed=1 装进 iframe，DENY 连同源都拦，
+# 线上点按钮会变成"拒绝连接"。要防的只是被别的站点套壳，SAMEORIGIN 就够。
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  X-Frame-Options: DENY
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'
 
 # 带哈希的静态资源永久缓存（哈希变化即新版本）
 /*.min.js
