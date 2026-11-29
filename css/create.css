@@ -537,6 +537,97 @@ body.is-embed .flow {
     flex-wrap: wrap;
 }
 
+/* 裁切：比例读数 + 预设 chip + 锁比例 */
+/* 读数跟其它行的 .ctl-val 一个长相：品牌色数字、不做成胶囊，免得被当成按钮 */
+.crop-ratio {
+    margin-left: auto;
+    padding-left: 14px;
+    font-size: 12.4px;
+    font-weight: 700;
+    color: var(--brand);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .3px;
+    white-space: nowrap;
+}
+
+.crop-presets {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.ratio-chip {
+    height: 28px;
+    min-width: 42px;
+    padding: 0 8px;
+    border: 1px solid var(--line-2);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: background .14s var(--ease), border-color .14s var(--ease), color .14s var(--ease);
+}
+
+.ratio-chip:hover {
+    border-color: var(--brand-ring);
+    background: var(--surface-3);
+    color: var(--brand-hover);
+}
+
+.ratio-chip.is-on {
+    background: var(--brand-50, #F2EFFF);
+    border-color: var(--brand-ring);
+    color: var(--brand-hover);
+}
+
+.crop-lock {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--ink-3);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .14s var(--ease), border-color .14s var(--ease), color .14s var(--ease);
+}
+
+.crop-lock:hover {
+    border-color: var(--brand-ring);
+    color: var(--brand-hover);
+}
+
+.crop-lock.is-on {
+    background: var(--brand-50, #F2EFFF);
+    border-color: var(--brand-ring);
+    color: var(--brand-hover);
+}
+
+.crop-lock svg {
+    flex: none;
+}
+
+.crop-lock .lk-on {
+    display: none;
+}
+
+.crop-lock.is-on .lk-on {
+    display: block;
+}
+
+.crop-lock.is-on .lk-off {
+    display: none;
+}
+
 .icon-btn {
     width: 36px;
     height: 36px;

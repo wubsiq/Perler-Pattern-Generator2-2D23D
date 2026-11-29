@@ -19,6 +19,12 @@
     const MAX_SOURCE_EDGE = 3200;   // 源图长边上限，超过先缩，避免内存炸
     const MAX_CELLS = 60000;        // 总格数上限（约 245×245），超了就等比/单边压回来
     const MAX_EDGE = 400;           // 单边格数上限
+    const MIN_CROP = 0.01;          // 归一化裁切框最小边长
+
+    // 裁切比例预设（像素宽 : 像素高）。写死一份，UI 和计算共用同一处真相。
+    const CROP_RATIOS = [
+        [1, 1], [2, 3], [3, 4], [9, 16], [16, 9], [4, 3], [2, 1]
+    ];
 
     // 内嵌模式：编辑器把它装进 iframe 当"导入处理窗口"用。
     // 差别只有三处：没有顶栏、没有"空白画布"入口、最后一步把结果 postMessage 回父窗口，
@@ -65,6 +71,22 @@
     }
 
     /**
+     * 把像素宽高简化成「宽:高」的通俗写法。
+     * 只在分母 ≤20 能对上 0.4% 以内时才报分数，对不上就老实报小数，
+     * 免得随口编一个 17:31 出来骗人。
+     */
+    function ratioText(w, h) {
+        if (!(w > 0) || !(h > 0)) return '—';
+        const r = w / h;
+        for (let d = 1; d <= 20; d++) {
+            const n = Math.round(r * d);
+            if (n < 1) continue;
+            if (Math.abs(n / d - r) < 0.004) return `${n}:${d}`;
+        }
+        return `${r >= 10 ? r.toFixed(1) : r.toFixed(2)}:1`;
+    }
+
+    /**
      * 按宿主实际可用尺寸算每格像素。
      * 预览画布按「显示尺寸」出图，而不是固定 1000px 再缩，
      * 这样格内色号和网格线在屏幕上才是 1:1 的，不会糊。
@@ -88,6 +110,8 @@
         flipH: false,
         flipV: false,
         crop: { x: 0, y: 0, w: 1, h: 1 },   // 归一化，作用在「工作图」上
+        cropLock: false,       // 拖角缩放时是否保持当前宽高比
+        cropPreset: null,      // 最近点的比例预设（'16:9'），只用于高亮
         work: null,            // 旋转翻转后的工作图 canvas
         fig1: null,            // 裁切结果（图1）
 
@@ -187,6 +211,7 @@
         S.flipH = false;
         S.flipV = false;
         S.crop = { x: 0, y: 0, w: 1, h: 1 };
+        S.cropPreset = null;
         S.fig1 = null;
         S.grid = null;
         S.perlerGrid = null;
@@ -247,6 +272,43 @@
         ctx.drawImage(work, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
         S.fig1 = c;
         return c;
+    }
+
+    /**
+     * 比例读数。走的是「懒计算」：只在拖拽停稳（预演 debounce）和抬手指时算一次，
+     * 不在每个 pointermove 里跑——四个乘法加一个不超过 20 次的循环，也不能白烧。
+     */
+    function updateRatioReadout() {
+        const el = $('cropRatio');
+        if (!el || !S.work) return;
+        const r = cropRect(S.work);
+        el.textContent = ratioText(r.w, r.h);
+    }
+
+    /**
+     * 把裁切框套成指定像素比例：取「画布内能放下的最大同比例矩形」，
+     * 中心保持原裁切框中心，越界就贴边。和 PS 的裁切预设一个手感。
+     */
+    function applyCropRatio(rw, rh) {
+        const work = S.work;
+        if (!work || !(rw > 0) || !(rh > 0)) return;
+        const W = work.width, H = work.height;
+        const ratio = rw / rh;
+
+        let pw = W;
+        let ph = W / ratio;
+        if (ph > H) { ph = H; pw = H * ratio; }
+        const nw = clamp(pw / W, MIN_CROP, 1);
+        const nh = clamp(ph / H, MIN_CROP, 1);
+
+        const cx = S.crop.x + S.crop.w / 2;
+        const cy = S.crop.y + S.crop.h / 2;
+        S.crop = {
+            x: clamp(cx - nw / 2, 0, 1 - nw),
+            y: clamp(cy - nh / 2, 0, 1 - nh),
+            w: nw,
+            h: nh
+        };
     }
 
     /* =========================================================
@@ -391,8 +453,22 @@
             const handle = e.target.closest('.crop-handle');
             const p = relPt(e);
 
+            // 手动动框就别再装是某个预设了，把高亮撤掉
+            if (S.cropPreset) {
+                S.cropPreset = null;
+                controls.querySelectorAll('.ratio-chip.is-on').forEach(b => b.classList.remove('is-on'));
+            }
+
             if (handle) {
-                drag = { mode: 'resize', h: handle.dataset.h, start: { ...S.crop }, p0: p };
+                drag = {
+                    mode: 'resize',
+                    h: handle.dataset.h,
+                    start: { ...S.crop },
+                    p0: p,
+                    lock: !!S.cropLock,
+                    // 归一化宽高比：w/h 不变 ⇒ 像素比例就不变（两边各自按自己的边归一化）
+                    k: S.crop.h > 1e-6 ? S.crop.w / S.crop.h : 1
+                };
             } else if (e.target === box) {
                 drag = { mode: 'move', start: { ...S.crop }, p0: p };
             } else {
@@ -415,8 +491,8 @@
                 S.crop = {
                     x,
                     y,
-                    w: Math.max(0.01, Math.abs(p.x - drag.p0.x)),
-                    h: Math.max(0.01, Math.abs(p.y - drag.p0.y))
+                    w: Math.max(MIN_CROP, Math.abs(p.x - drag.p0.x)),
+                    h: Math.max(MIN_CROP, Math.abs(p.y - drag.p0.y))
                 };
             } else if (drag.mode === 'move') {
                 const dx = p.x - drag.p0.x;
@@ -425,13 +501,36 @@
                 S.crop.y = clamp(drag.start.y + dy, 0, 1 - drag.start.h);
                 S.crop.w = drag.start.w;
                 S.crop.h = drag.start.h;
+            } else if (drag.lock) {
+                // 锁比例：锚住对角，把鼠标投影到「锚点→等比对角线」上，
+                // 拖起来是连续的，不会因为只动一个轴就突然跳大跳小
+                const k = drag.k;
+                const aX = drag.h.includes('w') ? drag.start.x + drag.start.w : drag.start.x;
+                const aY = drag.h.includes('n') ? drag.start.y + drag.start.h : drag.start.y;
+                const dirX = drag.h.includes('w') ? -1 : 1;
+                const dirY = drag.h.includes('n') ? -1 : 1;
+                const roomX = dirX < 0 ? aX : 1 - aX;      // 锚点到画布边还剩多少
+                const roomY = dirY < 0 ? aY : 1 - aY;
+                const dx = Math.max(0, (p.x - aX) * dirX);
+                const dy = Math.max(0, (p.y - aY) * dirY);
+
+                let t = (dx * k + dy) / (k * k + 1);       // t = 归一化高度
+                const tMax = Math.min(roomX / k, roomY);
+                const tMin = Math.min(tMax, Math.max(MIN_CROP / k, MIN_CROP));
+                if (!(tMax > 0)) return;
+                t = clamp(t, tMin, tMax);
+
+                const w = t * k;
+                const x1 = dirX < 0 ? aX - w : aX;
+                const y1 = dirY < 0 ? aY - t : aY;
+                S.crop = { x: x1, y: y1, w, h: t };
             } else {
                 const s0 = drag.start;
                 let x1 = s0.x, y1 = s0.y, x2 = s0.x + s0.w, y2 = s0.y + s0.h;
-                if (drag.h.includes('w')) x1 = clamp(p.x, 0, x2 - 0.01);
-                if (drag.h.includes('e')) x2 = clamp(p.x, x1 + 0.01, 1);
-                if (drag.h.includes('n')) y1 = clamp(p.y, 0, y2 - 0.01);
-                if (drag.h.includes('s')) y2 = clamp(p.y, y1 + 0.01, 1);
+                if (drag.h.includes('w')) x1 = clamp(p.x, 0, x2 - MIN_CROP);
+                if (drag.h.includes('e')) x2 = clamp(p.x, x1 + MIN_CROP, 1);
+                if (drag.h.includes('n')) y1 = clamp(p.y, 0, y2 - MIN_CROP);
+                if (drag.h.includes('s')) y2 = clamp(p.y, y1 + MIN_CROP, 1);
                 S.crop = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
             }
 
@@ -442,6 +541,7 @@
         const endDrag = (e) => {
             if (!drag) return;
             drag = null;
+            updateRatioReadout();      // 抬手补一次准数，不等 debounce
             try { layer.releasePointerCapture(e.pointerId); } catch (_) { }
         };
         layer.addEventListener('pointerup', endDrag);
@@ -474,11 +574,40 @@
 
             <div class="ctl">
                 <span class="ctl-label">裁切</span>
-                <div class="ctl-btns">
-                    <button class="btn btn-sm" data-crop="auto">自动去边</button>
-                    <button class="btn btn-sm" data-crop="full">整张</button>
-                    <button class="btn btn-sm" data-crop="square">方形</button>
-                    <button class="btn btn-sm" data-crop="ratio">原比例</button>
+                <div class="ctl-row">
+                    <div class="ctl-btns">
+                        <button class="btn btn-sm" data-crop="auto" title="自动识别并去掉四周纯色边">自动去边</button>
+                        <button class="btn btn-sm" data-crop="full" title="裁切框铺满整张图">整张</button>
+                    </div>
+                    <span class="crop-ratio" id="cropRatio" title="当前裁切框比例（宽 : 高）">—</span>
+                </div>
+            </div>
+
+            <div class="ctl-sep"></div>
+
+            <div class="ctl">
+                <span class="ctl-label">裁切比例</span>
+                <div class="ctl-row">
+                    <div class="crop-presets">
+                        ${CROP_RATIOS.map(([rw, rh]) => `
+                        <button class="ratio-chip${S.cropPreset === `${rw}:${rh}` ? ' is-on' : ''}"
+                                type="button" data-ratio="${rw}:${rh}"
+                                aria-pressed="${S.cropPreset === `${rw}:${rh}` ? 'true' : 'false'}"
+                                title="按 ${rw}:${rh} 取最大裁切框">${rw}:${rh}</button>`).join('')}
+                    </div>
+                    <button class="crop-lock${S.cropLock ? ' is-on' : ''}" id="cropLock" type="button"
+                            aria-pressed="${S.cropLock ? 'true' : 'false'}"
+                            title="拖角缩放时保持裁剪框当前宽高比">
+                        <svg class="lk-on" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <rect x="4.5" y="10" width="15" height="10.5" rx="2.4" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M8.2 10V7.6a3.8 3.8 0 017.6 0V10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                        <svg class="lk-off" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <rect x="4.5" y="10" width="15" height="10.5" rx="2.4" stroke="currentColor" stroke-width="1.8"/>
+                            <path d="M8.2 10V7.6a3.8 3.8 0 016.6-2.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                        </svg>
+                        <span>锁比例</span>
+                    </button>
                 </div>
             </div>
 
@@ -490,10 +619,13 @@
             </div>
         `;
 
+        updateRatioReadout();
+
         controls.querySelectorAll('[data-rot]').forEach(b => {
             b.addEventListener('click', () => {
                 S.rotation = (S.rotation + Number(b.dataset.rot) + 360) % 360;
                 S.crop = { x: 0, y: 0, w: 1, h: 1 };
+                S.cropPreset = null;      // 转完是整张，别还挂着上个比例的选中态
                 renderStep1();
             });
         });
@@ -511,33 +643,40 @@
                 const mode = b.dataset.crop;
                 if (mode === 'full') {
                     S.crop = { x: 0, y: 0, w: 1, h: 1 };
-                } else if (mode === 'square') {
-                    const w = work.width, h = work.height;
-                    if (w >= h) {
-                        const nw = h / w;
-                        S.crop = { x: (1 - nw) / 2, y: 0, w: nw, h: 1 };
-                    } else {
-                        const nh = w / h;
-                        S.crop = { x: 0, y: (1 - nh) / 2, w: 1, h: nh };
-                    }
-                } else if (mode === 'ratio') {
-                    const srcRatio = S.src.width / S.src.height;
-                    const workRatio = work.width / work.height;
-                    if (Math.abs(srcRatio - workRatio) < 0.001) {
-                        S.crop = { x: 0, y: 0, w: 1, h: 1 };
-                    }
                 } else if (mode === 'auto') {
                     const r = detectEdges(work);
                     if (r) S.crop = r;
                     else toast('没找到可裁的纯色边');
                 }
+                if (mode === 'full' || mode === 'auto') S.cropPreset = null;
                 renderStep1();
             });
         });
 
+        // 比例预设：点一下等于「要这个比例」→ 顺手把锁打开，
+        // 不然用户刚选的比例会被下一次拖角立刻忘掉，那才是真的混乱
+        controls.querySelectorAll('[data-ratio]').forEach(b => {
+            b.addEventListener('click', () => {
+                const [rw, rh] = b.dataset.ratio.split(':').map(Number);
+                applyCropRatio(rw, rh);
+                S.cropLock = true;
+                S.cropPreset = b.dataset.ratio;
+                renderStep1();
+            });
+        });
+
+        const lockBtn = $('cropLock');
+        if (lockBtn) {
+            lockBtn.addEventListener('click', () => {
+                S.cropLock = !S.cropLock;
+                lockBtn.classList.toggle('is-on', S.cropLock);
+                lockBtn.setAttribute('aria-pressed', String(S.cropLock));
+            });
+        }
+
         updateStep1Preview();
 
-        flowStatus.innerHTML = '拖动四个角调整裁切范围 · 画布上任意位置拖拽可重新框选';
+        flowStatus.innerHTML = '拖动四角调整裁切范围 · 空白处拖拽可重新框选 · 锁比例时拖角保持长宽比';
     }
 
     // 步骤 1 的预览（裁切结果）
@@ -565,6 +704,8 @@
 
         const cv = document.getElementById('cropVal');
         if (cv) cv.textContent = `${fig.width} × ${fig.height}`;
+
+        updateRatioReadout();
 
         flowStatus.innerHTML = `裁切后 <strong>${fig.width} × ${fig.height}</strong> px，下一步做像素化`;
     }, 60);
