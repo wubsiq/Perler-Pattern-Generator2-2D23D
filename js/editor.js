@@ -1039,14 +1039,27 @@
         const h = clamp(cell * 0.78, 15, 22);
         const font = 12;
         const padX = 7;
-        const menuW = 16;
+        const menuW = 20;
         const text = String(r.id) + (r.name && r.name !== '未命名图纸' && r.name !== '未命名区域' ? ' · ' + r.name : '');
         ctx.font = `600 ${font}px system-ui, -apple-system, sans-serif`;
         const textW = ctx.measureText(text).width;
         const w = padX * 2 + textW + menuW;
         const x = rx;
-        const y = ry - h - 2;
+        // 离区域顶线留 4px：原来 2px 时标签下半截正好落在画布上边那条
+        // 缩放手柄带里，右上角的「⋮」被透明手柄吃掉，怎么点都没反应
+        const y = ry - h - 4;
         return { x, y, w, h, menuX: x + w - menuW, menuW, text, font, padX };
+    }
+
+    /**
+     * 标签上「⋮」的命中区。
+     * 画出来的只有十几个像素、三个小点，鼠标很难正正点中，
+     * 所以四周各放宽一点（上下 5px、右侧 8px）。命中检测和悬停高亮共用这一处，
+     * 免得"看着能点"和"真的能点"两套边界。
+     */
+    function regionMenuHit(L, mx, my) {
+        return mx >= L.menuX - 4 && mx <= L.menuX + L.menuW + 8 &&
+               my >= L.y - 5 && my <= L.y + L.h + 5;
     }
 
     function renameRegion(r, name) {
@@ -1060,7 +1073,76 @@
         requestRender();
     }
 
-    // 区域标签菜单：重命名 / 删除
+    /**
+     * 区域变换：旋转 90° / 镜像翻转。
+     *
+     * 做法是**把 r.cells 重新排一遍**、顺便换掉 r.w / r.h，
+     * 而不是在渲染时叠一层变换矩阵。原因很实在：
+     * 导出的图纸、命中检测、3D 视图全都直接读 cells，
+     * 一旦让"看到的角度"和"存着的格子"分家，这三处就各说各话。
+     *
+     * 旋转后宽高互换，所以锚点按**中心**保持不动（看起来是原地转），
+     * 转完照旧走一遍防重叠，免得一下子压到旁边的区域上。
+     */
+    function transformRegion(r, mode) {
+        if (!r) return false;
+        const w = r.w, h = r.h, src = r.cells;
+        const isRot = mode === 'rotL' || mode === 'rotR';
+        const nw = isRot ? h : w;
+        const nh = isRot ? w : h;
+
+        const out = new Array(nw * nh).fill('');
+        let filled = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const code = src[y * w + x];
+                if (!code) continue;
+                let nx, ny;
+                if (mode === 'rotR') { nx = h - 1 - y; ny = x; }             // 顺时针
+                else if (mode === 'rotL') { nx = y; ny = w - 1 - x; }        // 逆时针
+                else if (mode === 'flipH') { nx = w - 1 - x; ny = y; }       // 左右镜像
+                else { nx = x; ny = h - 1 - y; }                             // flipV 上下镜像
+                out[ny * nw + nx] = code;
+                filled++;
+            }
+        }
+        if (!filled) { toast('这块区域还是空的，没什么可转的'); return false; }
+
+        const label = mode === 'rotL' ? '逆时针旋转 90°'
+            : mode === 'rotR' ? '顺时针旋转 90°'
+            : mode === 'flipH' ? '左右翻转' : '上下翻转';
+
+        const cx = r.x + w / 2, cy = r.y + h / 2;
+        r.w = nw;
+        r.h = nh;
+        r.cells = out;
+        r.x = Math.round(cx - nw / 2);
+        r.y = Math.round(cy - nh / 2);
+        r._cacheDirty = true;
+
+        // 尺寸换了：当前区域要重绑（D.grid / D.cols / D.rows 都是引用），
+        // 选区 mask 是按旧尺寸排的，跟着作废
+        if (D.id === r.id) {
+            bindRegion(r);
+            state.select = null;
+            state.poly = [];
+        }
+        resolveRegionOverlap(r);
+
+        // 快照拍在改完之后（跟画笔/填充那套一致）：条目记的是"改完的样子"，
+        // 撤销回上一条＝改之前，重做回下一条＝改之后。拍在改之前的话 redo 无处可去。
+        snapshot(label);
+
+        syncSizePanel();
+        syncRegionMeta();
+        updateDocMeta();
+        renderStats();
+        markDirty();
+        requestRender();
+        return true;
+    }
+
+    // 区域标签菜单：旋转/翻转 + 复制 / 重命名 / 删除
     let regionMenuEl = null;
     function closeRegionMenu() {
         if (regionMenuEl) { regionMenuEl.remove(); regionMenuEl = null; }
@@ -1070,13 +1152,26 @@
         const el = document.createElement('div');
         el.className = 'ed-region-menu';
         el.innerHTML = `
+            <div class="ed-region-menu-grid">
+                <button type="button" data-act="rotL" title="逆时针转 90°">↺ 左转 90°</button>
+                <button type="button" data-act="rotR" title="顺时针转 90°">↻ 右转 90°</button>
+                <button type="button" data-act="flipH" title="左右镜像">↔ 左右翻</button>
+                <button type="button" data-act="flipV" title="上下镜像">↕ 上下翻</button>
+            </div>
+            <div class="ed-region-menu-sep"></div>
             <button type="button" data-act="copy">复制图纸</button>
             <button type="button" data-act="rename">重命名…</button>
             <button type="button" data-act="delete" class="danger">删除区域</button>`;
-        el.style.left = Math.min(clientX, window.innerWidth - 160) + 'px';
-        el.style.top = Math.min(clientY + 6, window.innerHeight - 112) + 'px';
+        document.body.appendChild(el);
+        // 先量后摆：条目比原来多了，原来写死的 112px 偏移会把菜单切在屏幕外
+        const box = el.getBoundingClientRect();
+        el.style.left = Math.max(8, Math.min(clientX, window.innerWidth - box.width - 8)) + 'px';
+        el.style.top = Math.max(8, Math.min(clientY + 6, window.innerHeight - box.height - 8)) + 'px';
+
         el.addEventListener('click', (ev) => {
-            const act = ev.target.getAttribute('data-act');
+            const btn = ev.target.closest('button[data-act]');
+            if (!btn) return;
+            const act = btn.getAttribute('data-act');
             if (act === 'copy') {
                 copyRegion(r);
             } else if (act === 'rename') {
@@ -1086,10 +1181,11 @@
                 if (window.confirm('删除区域「' + (r.name || r.id) + '」？此操作可撤销。')) {
                     deleteRegion(r);
                 }
+            } else {
+                transformRegion(r, act);
             }
             closeRegionMenu();
         });
-        document.body.appendChild(el);
         regionMenuEl = el;
         // 点别处关闭
         setTimeout(() => {
@@ -1101,6 +1197,7 @@
             }, true);
         }, 0);
     }
+
 
     // 调色板缓存：code -> { code, hex, rgb, series }
     let PAL = [];
@@ -2254,12 +2351,24 @@
             ctx.fillStyle = 'rgba(20,22,26,.92)';
             ctx.fillText(L.text, L.x + L.padX, L.y + L.h / 2);
 
-            // 右侧菜单点「⋮」
+            // 右侧菜单按钮「⋮」：悬停时先铺一层浅色药丸，再画三个点。
+            // 点也放大了一圈（1.1 → 1.35），不然在缩放后的小标签上几乎看不见。
+            const dotCx = L.menuX + L.menuW / 2;
+            const dotCy = L.y + L.h / 2;
+            if (state.menuHoverId === r.id) {
+                const ph = Math.max(14, L.h - 2);
+                const px = L.menuX - 4, py = dotCy - ph / 2;
+                ctx.beginPath();
+                if (ctx.roundRect) ctx.roundRect(px, py, L.menuW + 8, ph, 5);
+                else ctx.rect(px, py, L.menuW + 8, ph);
+                ctx.fillStyle = 'rgba(255,255,255,.72)';
+                ctx.fill();
+            }
             ctx.beginPath();
-            ctx.arc(L.menuX + L.menuW / 2 - 1, L.y + L.h / 2 - 3, 1.1, 0, Math.PI * 2);
-            ctx.arc(L.menuX + L.menuW / 2 - 1, L.y + L.h / 2, 1.1, 0, Math.PI * 2);
-            ctx.arc(L.menuX + L.menuW / 2 - 1, L.y + L.h / 2 + 3, 1.1, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(20,22,26,.7)';
+            ctx.arc(dotCx, dotCy - 3.6, 1.35, 0, Math.PI * 2);
+            ctx.arc(dotCx, dotCy, 1.35, 0, Math.PI * 2);
+            ctx.arc(dotCx, dotCy + 3.6, 1.35, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(20,22,26,.78)';
             ctx.fill();
         }
 
@@ -4723,16 +4832,19 @@
             for (let i = W.regions.length - 1; i >= 0; i--) {
                 const rr = W.regions[i];
                 const L = regionLabelRect(rr);
+                // 「⋮」先判：它的命中区比标签本体还大一圈
+                if (regionMenuHit(L, mx, my)) {
+                    openRegionMenu(rr, e.clientX, e.clientY);
+                    return;
+                }
                 if (mx >= L.x && mx <= L.x + L.w && my >= L.y && my <= L.y + L.h) {
-                    if (mx >= L.menuX && mx <= L.menuX + L.menuW) {
-                        openRegionMenu(rr, e.clientX, e.clientY);
-                    } else {
-                        drag = { mode: 'label', region: rr, sx: e.clientX, sy: e.clientY, ox: rr.x, oy: rr.y, moved: false };
-                        state.hover = null;
-                        canvas.setPointerCapture(e.pointerId);
-                        e.preventDefault();
-                        requestRender();
-                    }
+                    drag = { mode: 'label', region: rr, sx: e.clientX, sy: e.clientY, ox: rr.x, oy: rr.y, moved: false };
+                    state.hover = null;
+                    state.menuHoverId = null;
+                    canvas.classList.remove('is-over-menu');
+                    canvas.setPointerCapture(e.pointerId);
+                    e.preventDefault();
+                    requestRender();
                     return;
                 }
             }
@@ -4879,6 +4991,22 @@
     canvas.addEventListener('pointermove', (e) => {
         const { c, r } = toCell(e.clientX, e.clientY);
 
+        // 区域标签上的「⋮」：命中区放大后一定要有视觉反馈，
+        // 否则用户根本不知道指针已经进入可点范围（这块原来太难点）
+        if (!drag) {
+            const box = canvas.getBoundingClientRect();
+            const hx = e.clientX - box.left, hy = e.clientY - box.top;
+            let overId = null;
+            for (let i = W.regions.length - 1; i >= 0; i--) {
+                if (regionMenuHit(regionLabelRect(W.regions[i]), hx, hy)) { overId = W.regions[i].id; break; }
+            }
+            if (state.menuHoverId !== overId) {
+                state.menuHoverId = overId;
+                canvas.classList.toggle('is-over-menu', overId != null);
+                requestRender();
+            }
+        }
+
         // 预览框跟着光标走：拖动绘制时也要更新（平移除外）
         if (!drag || drag.mode !== 'pan') {
             const h = state.hover;
@@ -4990,6 +5118,13 @@
                 switchToRegion(drag.region);
             } else {
                 resolveRegionOverlap(drag.region);
+                // 拖的是「当前区域」时，D.x/D.y 还是按下前的旧值，
+                // 直接 syncRegionMeta() 会把它按回原位（看起来像松手弹回去）。
+                // 先把 D 跟到新位置，再同步。
+                if (D.id === drag.region.id) {
+                    D.x = drag.region.x;
+                    D.y = drag.region.y;
+                }
                 syncRegionMeta();
                 snapshot('移动区域');
             }
@@ -5069,6 +5204,12 @@
     });
 
     canvas.addEventListener('pointerleave', () => {
+        // 指针移出画布，「⋮」的悬停态跟着清掉，不然下次进来还是高亮的
+        if (state.menuHoverId != null) {
+            state.menuHoverId = null;
+            canvas.classList.remove('is-over-menu');
+            requestRender();
+        }
         if (!state.hover) return;
         state.hover = null;
         requestRender();
@@ -8155,7 +8296,7 @@
                 flip, trimBounds, cropToSel,
                 // 多区域
                 addRegion, deleteRegion, renameRegion, resolveRegionOverlap, regionsOverlap,
-                regionLabelRect, currentRegion, openRegionMenu, closeRegionMenu,
+                regionLabelRect, regionMenuHit, transformRegion, currentRegion, openRegionMenu, closeRegionMenu,
                 undo, redo, history, snapshotRegionDelete,
                 setCmd: (id) => setCmd(id), setTool: (id) => setTool(id),
                 switchRegion: (r) => switchToRegion(r), switchToRegion,

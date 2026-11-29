@@ -132,6 +132,11 @@ body.editor {
     cursor: grabbing;
 }
 
+/* 指针压在区域标签的「⋮」上：给个手下留情的提示，那块命中区比画出来的大一圈 */
+#board.is-over-menu {
+    cursor: pointer;
+}
+
 /* 画布尺寸手柄：浮在图纸四边外侧，不压格子，所以绘制不受影响 */
 .ed-board-frame {
     position: absolute;
@@ -176,16 +181,19 @@ body.editor {
 .bf-s {
     left: 10px;
     right: 10px;
-    height: 10px;
+    /* 可见把手条只有 3px（::after 贴在边上那根），命中带原来给了 10px。
+       10px 会盖住区域标签下半截和右上角的「⋮」，那按钮就点不中了；
+       收窄到 6px 后可见部分像素级不变，但标签重新露出来。 */
+    height: 6px;
     cursor: ns-resize;
 }
 
 .bf-n {
-    top: -10px;
+    top: -6px;
 }
 
 .bf-s {
-    bottom: -10px;
+    bottom: -6px;
 }
 
 .bf-n::after,
@@ -3502,6 +3510,26 @@ body.editor {
 }
 .ed-region-menu button:hover { background: #f1f2f6; }
 .ed-region-menu button.danger:hover { background: #fdecec; color: #d6453f; }
+
+/* 旋转 / 翻转：四个挤成 2×2，别把菜单拉成一长条 */
+.ed-region-menu-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    padding: 2px;
+}
+.ed-region-menu-grid button {
+    text-align: center;
+    white-space: nowrap;
+    padding: 7px 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.ed-region-menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: rgba(20, 22, 26, .08);
+}
 
 /* =============================================================
  * 顶部 2D / 3D 视图开关
