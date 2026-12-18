@@ -1,0 +1,25 @@
+{
+  "name": "dou-shifu-mcp",
+  "private": true,
+  "version": "0.2.0",
+  "description": "豆师傅拼豆图纸流水线：与网页共用同一份算法的 headless core + CLI + MCP",
+  "type": "commonjs",
+  "bin": {
+    "dou-pattern": "cli.js",
+    "dou-shifu-mcp": "mcp/server.js"
+  },
+  "scripts": {
+    "cli": "node cli.js",
+    "mcp": "node mcp/server.js",
+    "test:parity": "node .workbuddy/tests/verify-core-parity.js",
+    "test:sheet": "node .workbuddy/tests/verify-sheet-parity.js",
+    "test:boards": "node .workbuddy/tests/verify-boards.js",
+    "test:batch": "node .workbuddy/tests/verify-batch.js",
+    "test:web": "node .workbuddy/tests/verify-core-browser.js",
+    "test:mcp": "node .workbuddy/tests/verify-mcp.js"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.65",
+    "pdfkit": "^0.21.0"
+  }
+}

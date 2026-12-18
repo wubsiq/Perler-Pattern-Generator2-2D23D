@@ -16,6 +16,8 @@
      * 0. 常量与工具
      * ========================================================= */
 
+    // 注意：这两个上限的**真值在 core/pixelate.js**（MAX_CELLS / MAX_EDGE）。
+    // 这里只用于 UI 输入框的夹取；改上限请改 core，别改这里。
     const MAX_SOURCE_EDGE = 3200;   // 源图长边上限，超过先缩，避免内存炸
     const MAX_CELLS = 60000;        // 总格数上限（约 245×245），超了就等比/单边压回来
     const MAX_EDGE = 400;           // 单边格数上限
@@ -61,6 +63,26 @@
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
     const rgbCss = (r, g, b) => `rgb(${r},${g},${b})`;
     const rgbHex = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+
+    /* ---------- core/：和 CLI / MCP 同一份算法 ----------
+     * 以前这里内联着一份像素化和配豆的实现，和 core/ 各写一遍。
+     * 两边靠对拍测试保证一致，但那是在「知道要一样」的前提下才成立 ——
+     * 想给网页加个 mergeNear，就得在两处各改一次，迟早跑偏。
+     * 现在直接调 core，改算法只改 core/ 一处。
+     *
+     * 找不到 PerlerCore 说明 create.html 少引了脚本，早点炸比默默跑旧逻辑好。 */
+    const Core = (() => {
+        if (!window.PerlerCore) {
+            throw new Error('create.js: 缺少 PerlerCore。检查 create.html 是否引入了 js/core-web.js 和 core/*.js。');
+        }
+        const req = window.PerlerCore.require;
+        return {
+            image: req('image'),
+            palette: req('palette'),
+            pixelate: req('pixelate'),
+            perler: req('perler')
+        };
+    })();
 
     function debounce(fn, ms) {
         let t;
@@ -713,7 +735,9 @@
     /* ---------- 自动去边 ---------- */
 
     function detectEdges(work) {
-        // 缩到小图检测，性能稳，结果仍是归一化坐标
+        // 先缩到 700px 再判边：判背景色不需要原图精度，而 3200px 的全量
+        // ImageData 是 25MB，低端机会撑爆。缩小这一步留在网页侧（canvas 便宜），
+        // 判边逻辑用 core 的 —— 和 MCP / CLI 是同一份。
         const k = Math.min(1, 700 / Math.max(work.width, work.height));
         const w = Math.max(1, Math.round(work.width * k));
         const h = Math.max(1, Math.round(work.height * k));
@@ -731,46 +755,8 @@
             return null;
         }
 
-        const at = (x, y) => (y * w + x) * 4;
-
-        // 参考色：四角平均
-        const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
-        const ref = [0, 1, 2].map(ch => Math.round(corners.reduce((a, i) => a + data[i + ch], 0) / 4));
-
-        const tol = 30;
-        const isBg = (i) => {
-            if (data[i + 3] < 16) return true;
-            const dr = data[i] - ref[0], dg = data[i + 1] - ref[1], db = data[i + 2] - ref[2];
-            return Math.sqrt(dr * dr + dg * dg + db * db) < tol;
-        };
-
-        const rowClean = (y) => {
-            for (let x = 0; x < w; x++) if (!isBg(at(x, y))) return false;
-            return true;
-        };
-        const colClean = (x) => {
-            for (let y = 0; y < h; y++) if (!isBg(at(x, y))) return false;
-            return true;
-        };
-
-        const limitY = Math.floor(h * 0.45);
-        const limitX = Math.floor(w * 0.45);
-
-        let top = 0;
-        while (top < limitY && rowClean(top)) top++;
-        let bottom = h - 1;
-        while (bottom > h - 1 - limitY && rowClean(bottom)) bottom--;
-        let left = 0;
-        while (left < limitX && colClean(left)) left++;
-        let right = w - 1;
-        while (right > w - 1 - limitX && colClean(right)) right--;
-
-        // 收缩不足 2% 视为没有边
-        const rx = left / w, ry = top / h;
-        const rw = (right - left + 1) / w, rh = (bottom - top + 1) / h;
-        if (rx < 0.02 && ry < 0.02 && rw > 0.98 && rh > 0.98) return null;
-
-        return { x: rx, y: ry, w: rw, h: rh };
+        // 已经是 ≤700 的小图，core 内部不会再缩（k=1）
+        return Core.image.detectEdges({ width: w, height: h, data });
     }
 
     /* =========================================================
@@ -981,43 +967,26 @@
     /* ---------- 网格目标 ---------- */
 
     // 块大小 → 目标格数。锁比例时只按长边算，短边用比例推，免得两次取整把比例带歪。
+    // 算法在 core/pixelate.js，这里只做「读 S.pixel → 写回 S.pixel」的搬运。
     function setTargetsFromBlock(fig) {
-        const b = Math.max(1, S.pixel.block);
-        if (S.pixel.lock) {
-            if (fig.width >= fig.height) {
-                S.pixel.cols = Math.max(1, Math.round(fig.width / b));
-                S.pixel.rows = Math.max(1, Math.round(S.pixel.cols * fig.height / fig.width));
-            } else {
-                S.pixel.rows = Math.max(1, Math.round(fig.height / b));
-                S.pixel.cols = Math.max(1, Math.round(S.pixel.rows * fig.width / fig.height));
-            }
-        } else {
-            S.pixel.cols = Math.max(1, Math.round(fig.width / b));
-            S.pixel.rows = Math.max(1, Math.round(fig.height / b));
-        }
+        const t = Core.pixelate.setTargetsFromBlock(
+            { width: fig.width, height: fig.height },
+            { block: S.pixel.block, lock: S.pixel.lock }
+        );
+        S.pixel.cols = t.cols;
+        S.pixel.rows = t.rows;
         fitTargets(fig);
     }
 
     // 夹在合理范围内：单边 ≤ MAX_EDGE，总格数 ≤ MAX_CELLS
     function fitTargets(fig) {
-        let cols = clamp(Math.round(S.pixel.cols || 1), 1, MAX_EDGE);
-        let rows = clamp(Math.round(S.pixel.rows || 1), 1, MAX_EDGE);
-
-        if (cols * rows > MAX_CELLS) {
-            if (S.pixel.lock) {
-                const k = Math.sqrt(MAX_CELLS / (cols * rows));
-                cols = Math.max(1, Math.floor(cols * k));
-                rows = Math.max(1, Math.floor(rows * k));
-            } else if (cols >= rows) {
-                rows = Math.max(1, Math.floor(MAX_CELLS / cols));
-            } else {
-                cols = Math.max(1, Math.floor(MAX_CELLS / rows));
-            }
-        }
-
-        S.pixel.cols = cols;
-        S.pixel.rows = rows;
-        return { cols, rows };
+        const t = Core.pixelate.fitTargets(
+            { cols: S.pixel.cols || 1, rows: S.pixel.rows || 1 },
+            { lock: S.pixel.lock }
+        );
+        S.pixel.cols = t.cols;
+        S.pixel.rows = t.rows;
+        return t;
     }
 
     function gridInfo(fig) {
@@ -1050,11 +1019,6 @@
         const W = fig.width;
         const H = fig.height;
 
-        // 块尺寸允许小数：格数定了，边界就是 W/cols、H/rows。
-        // 所以「原图 16:9 但按 104×104 输出」会横向压扁——这正是用户要的拉伸。
-        const bw = W / cols;
-        const bh = H / rows;
-
         const ctx = fig.getContext('2d', { willReadFrequently: true });
         let src;
         try {
@@ -1064,103 +1028,22 @@
             return;
         }
 
-        const rgb = new Uint8ClampedArray(cols * rows * 3);
-        const alpha = new Uint8Array(cols * rows);
-        const data = src.data;
-        const method = S.pixel.method;
+        let source = { width: W, height: H, data: src.data };
 
-        for (let ry = 0; ry < rows; ry++) {
-            const y0 = Math.floor(ry * bh);
-            const y1 = Math.min(H, Math.max(y0 + 1, Math.ceil((ry + 1) * bh)));
-
-            for (let rx = 0; rx < cols; rx++) {
-                const x0 = Math.floor(rx * bw);
-                const x1 = Math.min(W, Math.max(x0 + 1, Math.ceil((rx + 1) * bw)));
-
-                let outR, outG, outB, outA = 255;
-
-                if (method === 'center') {
-                    const sx = Math.min(W - 1, Math.floor(x0 + (x1 - x0) / 2));
-                    const sy = Math.min(H - 1, Math.floor(y0 + (y1 - y0) / 2));
-                    const i = (sy * W + sx) * 4;
-                    outR = data[i]; outG = data[i + 1]; outB = data[i + 2]; outA = data[i + 3];
-                } else {
-                    const sw = x1 - x0;
-                    const sh = y1 - y0;
-                    // 块内采样步长：大块不用逐像素扫，省时间
-                    const stx = Math.max(1, Math.floor(sw / 8));
-                    const sty = Math.max(1, Math.floor(sh / 8));
-
-                    if (method === 'average') {
-                        let r = 0, g = 0, b = 0, n = 0, transparent = 0, total = 0;
-                        for (let y = y0; y < y1; y += sty) {
-                            for (let x = x0; x < x1; x += stx) {
-                                const i = (y * W + x) * 4;
-                                total++;
-                                if (data[i + 3] < 24) { transparent++; continue; }
-                                r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
-                            }
-                        }
-                        if (n === 0 || transparent > total * 0.6) {
-                            outR = outG = outB = 255; outA = 0;
-                        } else {
-                            outR = Math.round(r / n); outG = Math.round(g / n); outB = Math.round(b / n);
-                        }
-                    } else {
-                        // majority：量化到 5bit/通道 后统计众数
-                        const bucket = new Map();
-                        let transparent = 0, total = 0;
-                        for (let y = y0; y < y1; y += sty) {
-                            for (let x = x0; x < x1; x += stx) {
-                                const i = (y * W + x) * 4;
-                                total++;
-                                if (data[i + 3] < 24) { transparent++; continue; }
-                                const key = ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
-                                const cur = bucket.get(key);
-                                if (cur) {
-                                    cur.n++;
-                                    cur.r += data[i]; cur.g += data[i + 1]; cur.b += data[i + 2];
-                                } else {
-                                    bucket.set(key, { n: 1, r: data[i], g: data[i + 1], b: data[i + 2] });
-                                }
-                            }
-                        }
-                        if (transparent > total * 0.6) {
-                            outR = outG = outB = 255; outA = 0;
-                        } else {
-                            let best = null;
-                            bucket.forEach(v => { if (!best || v.n > best.n) best = v; });
-                            if (best) {
-                                outR = Math.round(best.r / best.n);
-                                outG = Math.round(best.g / best.n);
-                                outB = Math.round(best.b / best.n);
-                            } else {
-                                outR = outG = outB = 255; outA = 0;
-                            }
-                        }
-                    }
-                }
-
-                const idx = ry * cols + rx;
-                rgb[idx * 3] = outR;
-                rgb[idx * 3 + 1] = outG;
-                rgb[idx * 3 + 2] = outB;
-                alpha[idx] = outA;
-            }
+        // 近白抠底：网页这次才拿到这个能力（以前只有 CLI / MCP 有）。
+        // 默认 0 关着，行为和老版本完全一致；S.pixel.whiteCut 留给后面的 UI。
+        if (S.pixel.whiteCut > 0) {
+            source = Core.image.cutNearWhite(source, S.pixel.whiteCut);
         }
 
-        // 增强对比度
-        if (S.pixel.contrast && S.pixel.contrastFactor > 1.001) {
-            const f = S.pixel.contrastFactor;
-            for (let i = 0; i < rgb.length; i += 3) {
-                if (alpha[i / 3] === 0) continue;
-                rgb[i] = clamp(Math.round((rgb[i] - 128) * f + 128), 0, 255);
-                rgb[i + 1] = clamp(Math.round((rgb[i + 1] - 128) * f + 128), 0, 255);
-                rgb[i + 2] = clamp(Math.round((rgb[i + 2] - 128) * f + 128), 0, 255);
-            }
-        }
-
-        S.grid = { cols, rows, rgb, alpha };
+        // 像素化本身走 core —— 三种取样方式、块内步长、对比度增强都在里面
+        S.grid = Core.pixelate.pixelate(source, {
+            cols,
+            rows,
+            method: S.pixel.method,
+            contrast: S.pixel.contrast,
+            contrastFactor: S.pixel.contrastFactor
+        });
 
         const info = $('pxGridInfo');
         if (info) info.textContent = gridInfo(fig);
@@ -1330,72 +1213,26 @@
 
     /* ---------- 拼豆化核心 ---------- */
 
-    let paletteCache = { key: '', colors: [], labs: [] };
-
+    // 色板（hex + Lab）和缓存都在 core/palette.js，网页和 CLI / MCP 共用同一份
     function getPalette(key) {
-        if (paletteCache.key === key) return paletteCache;
-        const arr = (typeof colorSets !== 'undefined' && colorSets[key]) ? colorSets[key] : [];
-        const colors = arr.map(c => ({ name: c.name, rgb: c.rgb, hex: rgbHex(c.rgb[0], c.rgb[1], c.rgb[2]) }));
-        const labs = colors.map(c => rgbToLab(c.rgb[0], c.rgb[1], c.rgb[2]));
-        paletteCache = { key, colors, labs };
-        return paletteCache;
+        return Core.palette.getPalette(key);
     }
 
     function recomputePerler() {
         if (!S.grid) return;
-        const { cols, rows, rgb, alpha } = S.grid;
         const pal = getPalette(S.perler.palette);
         if (!pal.colors.length) return;
 
-        const method = S.perler.mapping;
-        const useLab = method === 'cie2000' || method === 'cie2000-smoothed';
-        const cache = new Map();
-        const codes = new Array(cols * rows);
-        const used = new Map();
+        // 配豆整段走 core：最近色缓存、近色合并（mergeNear）、
+        // cie2000-smoothed 的孤点并入，全在 mapPerler 里。
+        // 返回的 {cols, rows, codes, used} 和原来 S.perlerGrid 的形状完全一致。
+        S.perlerGrid = Core.perler.mapPerler(S.grid, {
+            palette: S.perler.palette,
+            method: S.perler.mapping,
+            mergeNear: S.perler.mergeNear || 0
+        });
 
-        function nearest(r, g, b) {
-            const ck = (r << 16) | (g << 8) | b;
-            const hit = cache.get(ck);
-            if (hit !== undefined) return hit;
-
-            let best = 0;
-            let bestD = Infinity;
-
-            if (useLab) {
-                const lab = rgbToLab(r, g, b);
-                for (let i = 0; i < pal.labs.length; i++) {
-                    const d = deltaE2000(lab, pal.labs[i]);
-                    if (d < bestD) { bestD = d; best = i; }
-                }
-            } else {
-                for (let i = 0; i < pal.colors.length; i++) {
-                    const d = calculateColorDistance([r, g, b], pal.colors[i].rgb, method);
-                    if (d < bestD) { bestD = d; best = i; }
-                }
-            }
-
-            const name = pal.colors[best].name;
-            cache.set(ck, name);
-            return name;
-        }
-
-        for (let i = 0; i < cols * rows; i++) {
-            if (alpha[i] === 0) {
-                codes[i] = '';
-                continue;
-            }
-            const code = nearest(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]);
-            codes[i] = code;
-            used.set(code, (used.get(code) || 0) + 1);
-        }
-
-        // 大色块优化：去掉孤立单点（只做一轮）
-        if (method === 'cie2000-smoothed') {
-            smoothCodes(codes, cols, rows, used);
-        }
-
-        S.perlerGrid = { cols, rows, codes, used };
-
+        const used = S.perlerGrid.used;
         const usedEl = $('plUsed');
         const totalEl = $('plTotal');
         if (usedEl) usedEl.textContent = used.size + ' 色';
@@ -1403,41 +1240,6 @@
             let n = 0;
             used.forEach(v => n += v);
             totalEl.textContent = n.toLocaleString() + ' 颗';
-        }
-    }
-
-    function smoothCodes(codes, cols, rows, used) {
-        const snapshot = codes.slice();
-        const counts = new Map(used);
-
-        for (let y = 0; y < rows; y++) {
-            for (let x = 0; x < cols; x++) {
-                const i = y * cols + x;
-                const c = snapshot[i];
-                if (!c) continue;
-                if ((counts.get(c) || 0) > 1) continue;   // 不是孤点
-
-                const nbs = [];
-                for (let dy = -1; dy <= 1; dy++) {
-                    for (let dx = -1; dx <= 1; dx++) {
-                        if (!dx && !dy) continue;
-                        const nx = x + dx, ny = y + dy;
-                        if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-                        const v = snapshot[ny * cols + nx];
-                        if (v && v !== c) nbs.push(v);
-                    }
-                }
-                if (!nbs.length) continue;
-
-                const tally = new Map();
-                nbs.forEach(v => tally.set(v, (tally.get(v) || 0) + 1));
-                let bestV = nbs[0], bestN = 0;
-                tally.forEach((n, v) => { if (n > bestN) { bestN = n; bestV = v; } });
-
-                codes[i] = bestV;
-                counts.set(c, counts.get(c) - 1);
-                counts.set(bestV, counts.get(bestV) + 1);
-            }
         }
     }
 

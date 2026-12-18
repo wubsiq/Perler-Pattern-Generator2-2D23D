@@ -124,7 +124,16 @@
     <script src="js/version.js?v=20261103a"></script>
     <script src="js/colors.js"></script>
     <script src="js/colorUtils.js"></script>
-    <script src="js/create.js?v=20261129d"></script>
+
+    <!-- core/：和 CLI / MCP 同一份算法。顺序不能乱，见 js/core-web.js 头注释 -->
+    <script src="js/core-web.js?v=20261211b"></script>
+    <script src="core/legacy.js?v=20261211b"></script>
+    <script src="core/palette.js?v=20261211b"></script>
+    <script src="core/image.js?v=20261211b"></script>
+    <script src="core/pixelate.js?v=20261211b"></script>
+    <script src="core/perler.js?v=20261211b"></script>
+
+    <script src="js/create.js?v=20261211b"></script>
 </body>
 
 </html>

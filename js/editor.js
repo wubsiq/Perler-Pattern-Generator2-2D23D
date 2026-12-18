@@ -6931,6 +6931,11 @@
 
             const bx = (x, y, w, h) => g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 
+            // 分板出图时这一页只是整图的一块，标尺要显示全局行列号（第 3 页从 59 起），
+            // 否则几页拼起来对不上位置。整图出图时偏移是 0，行为完全不变。
+            const offX = D.coordOffsetX || 0;
+            const offY = D.coordOffsetY || 0;
+
             // 豆子小到塞不下三位数时，改成每 5 格标一格（框也跟着合并）
             const step = bead >= 14 ? 1 : 5;
             const boxW = bead * step;
@@ -6939,25 +6944,25 @@
             for (let col = 0; col < D.cols; col += step) {
                 const x = ox + col * bead;
                 bx(x, oy - coordSize, boxW, coordSize);
-                g.fillText(String(Math.min(D.cols, col + step)), x + boxW / 2, oy - coordSize / 2);
+                g.fillText(String(offX + Math.min(D.cols, col + step)), x + boxW / 2, oy - coordSize / 2);
             }
             // 下
             for (let col = 0; col < D.cols; col += step) {
                 const x = ox + col * bead;
                 bx(x, oy + chartH0, boxW, coordSize);
-                g.fillText(String(Math.min(D.cols, col + step)), x + boxW / 2, oy + chartH0 + coordSize / 2);
+                g.fillText(String(offX + Math.min(D.cols, col + step)), x + boxW / 2, oy + chartH0 + coordSize / 2);
             }
             // 左
             for (let r = 0; r < D.rows; r += step) {
                 const y = oy + r * bead;
                 bx(ox - coordSize, y, coordSize, boxW);
-                g.fillText(String(Math.min(D.rows, r + step)), ox - coordSize / 2, y + boxW / 2);
+                g.fillText(String(offY + Math.min(D.rows, r + step)), ox - coordSize / 2, y + boxW / 2);
             }
             // 右
             for (let r = 0; r < D.rows; r += step) {
                 const y = oy + r * bead;
                 bx(ox + chartW0, y, coordSize, boxW);
-                g.fillText(String(Math.min(D.rows, r + step)), ox + chartW0 + coordSize / 2, y + boxW / 2);
+                g.fillText(String(offY + Math.min(D.rows, r + step)), ox + chartW0 + coordSize / 2, y + boxW / 2);
             }
         }
 

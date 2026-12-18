@@ -6,7 +6,7 @@
  *
  * 页面里凡是写了 data-app-version 属性的元素，都会自动被填成 "v1.3.0"。
  */
-window.APP_VERSION = '1.3.1';
+window.APP_VERSION = '1.3.2';
 
 (function () {
     'use strict';
