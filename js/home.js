@@ -53,6 +53,84 @@
         return c.toDataURL('image/png');
     }
 
+    /**
+     * 用格子 + 色板画一张缩略图。
+     * 色板来自 colors.js 的 colorSets（顶层 const，不挂 window）。
+     */
+    function drawThumb(cols, rows, cells, paletteKey) {
+        try {
+            if (!cols || !rows || !cells) return '';
+            var sets = (typeof colorSets !== 'undefined' && colorSets) || {};
+            var pal = sets[paletteKey] || sets.mard221 || [];
+            var fill = {};
+            pal.forEach(function (c) { fill[c.name] = 'rgb(' + c.rgb[0] + ',' + c.rgb[1] + ',' + c.rgb[2] + ')'; });
+            var cell = Math.max(1, Math.floor(240 / Math.max(cols, rows)));
+            var c = document.createElement('canvas');
+            c.width = cols * cell;
+            c.height = rows * cell;
+            var ctx = c.getContext('2d');
+            for (var y = 0; y < rows; y++) {
+                for (var x = 0; x < cols; x++) {
+                    var code = cells[y * cols + x];
+                    if (!code || !fill[code]) continue;
+                    ctx.fillStyle = fill[code];
+                    ctx.fillRect(x * cell, y * cell, cell, cell);
+                }
+            }
+            return c.toDataURL('image/png');
+        } catch (_) { return ''; }
+    }
+
+    /** 老存档只有 world 没有缩略图：拿第一个区域现画一张。 */
+    function thumbFromWorld(w) {
+        var r = w && w.regions && w.regions[0];
+        if (!r) return '';
+        return drawThumb(r.w, r.h, r.cells, w.palette);
+    }
+
+    function hashKey(s) {
+        var h = 5381;
+        for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+        return (h >>> 0).toString(36);
+    }
+
+    /**
+     * 一次性搬运：老版本「保存」写的是 localStorage['perler.designs']，
+     * 新列表只认 IndexedDB。这里把旧记录补进 designs，不清旧 key
+     * （编辑器的「导入旧图纸」还要读它）。按 名称+尺寸 去重，重复跑无害。
+     */
+    async function migrateLegacyLocalDesigns() {
+        if (!window.WorldStore) return;
+        try {
+            var raw = localStorage.getItem('perler.designs');
+            if (!raw) return;
+            var list = JSON.parse(raw);
+            if (!Array.isArray(list) || !list.length) return;
+
+            var existing = await window.WorldStore.listDesigns();
+            var have = {};
+            existing.forEach(function (d) { have[d.name + '|' + d.cols + '|' + d.rows] = true; });
+
+            for (var i = 0; i < list.length; i++) {
+                var d = list[i];
+                if (!d || !Array.isArray(d.grid) || !d.cols || !d.rows) continue;
+                var key = (d.name || '未命名') + '|' + d.cols + '|' + d.rows;
+                if (have[key]) continue;
+                await window.WorldStore.putDesign({
+                    id: 'legacy_' + hashKey(key),
+                    name: d.name || '未命名',
+                    cols: d.cols, rows: d.rows,
+                    palette: d.palette || 'mard221',
+                    savedAt: Date.parse(d.savedAt) || (Date.now() - i * 1000),
+                    thumb: drawThumb(d.cols, d.rows, d.grid, d.palette || 'mard221'),
+                    doc: d,
+                    legacy: true
+                });
+                have[key] = true;
+            }
+        } catch (_) { /* 迁移失败不影响列表本身 */ }
+    }
+
     function infoOf(sample) {
         var colors = sample.colorCounts ? Object.keys(sample.colorCounts).length : 0;
         return sample.width + ' × ' + sample.height + (colors ? ' · ' + colors + ' 色' : '');
@@ -289,6 +367,8 @@
 
         if (source === 'mine') {
             try {
+                // 老版本保存进 localStorage 的图纸先补进 IndexedDB，再列
+                await migrateLegacyLocalDesigns();
                 // IndexedDB 在某些环境里既不成功也不报错，会一直挂着 ——
                 // 这里兜个超时，宁可显示空态也别让整页卡住
                 var designs = await Promise.race([
@@ -356,15 +436,13 @@
 
         var sample;
         if (source === 'mine') {
-            // designs 里存的是编辑器导出的小图（dataURL），有就直接用
+            // designs 里存的是编辑器导出的小图（dataURL）；老存档可能只有 world，现场补一张
             var d = item.design;
-            if (d.thumb || d.thumbnail) {
-                sample = null;
-                el.innerHTML = '<img src="' + (d.thumb || d.thumbnail) + '" alt="">' +
-                    '<div class="meta">' + (d.name || '未命名') + '</div>';
-            } else {
-                return null;
-            }
+            var thumb = d.thumb || d.thumbnail || thumbFromWorld(d.world);
+            if (!thumb) return null;
+            sample = null;
+            el.innerHTML = '<img src="' + thumb + '" alt="">' +
+                '<div class="meta">' + (d.name || '未命名') + '</div>';
         } else {
             sample = await decode(item.packedData);
             el.innerHTML = '<img src="' + thumbOf(sample, 300) + '" alt="">' +
@@ -373,9 +451,11 @@
 
         el.addEventListener('click', function () {
             if (source === 'mine') {
-                // 我的图纸存的是编辑器世界数据，没有打包图案，先看大图
+                // 我的图纸存的是编辑器数据，没有打包图案，先看大图
                 var img = el.querySelector('img');
-                if (img && window.HomeLB) window.HomeLB.open(img.src, img.alt || '');
+                if (img && window.HomeLB) {
+                    window.HomeLB.open(img.src, (item.design && item.design.name) || '');
+                }
             } else {
                 openFocus(item.id, item.packedData);
             }

@@ -8016,6 +8016,30 @@
         };
     }
 
+    /** 当前图纸缩略图（给「我的图纸」列表用），最长边约 240px */
+    function docThumb() {
+        try {
+            const cell = Math.max(1, Math.floor(240 / Math.max(D.cols, D.rows)));
+            const c = document.createElement('canvas');
+            c.width = D.cols * cell;
+            c.height = D.rows * cell;
+            const ctx = c.getContext('2d');
+            for (let r = 0; r < D.rows; r++) {
+                for (let col = 0; col < D.cols; col++) {
+                    const code = D.grid[lidx(col, r)];
+                    if (!code) continue;
+                    const p = PAL_MAP.get(code);
+                    if (!p) continue;
+                    ctx.fillStyle = p.hex;
+                    ctx.fillRect(col * cell, r * cell, cell, cell);
+                }
+            }
+            return c.toDataURL('image/png');
+        } catch (_) {
+            return '';
+        }
+    }
+
     /* ---------- 图纸数据 → v1 的数据形状 ---------- */
 
     // v1 那套模块（图纸信息编码、成品预览）吃的是二维 perlerColors 数组，
@@ -8180,27 +8204,37 @@
         IronView.openIronPreview();
     }
 
-    $('btnSave').addEventListener('click', () => {
-        let list = [];
-        try {
-            list = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-        } catch (_) { list = []; }
-
-        const doc = currentDoc();
-
-        // 同画布尺寸 + 同名视为覆盖
-        const idx = list.findIndex(x => x.name === doc.name && x.cols === doc.cols && x.rows === doc.rows);
-        if (idx >= 0) list[idx] = doc;
-        else list.unshift(doc);
-
-        if (list.length > 30) list = list.slice(0, 30);
-
-        try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-            toast(idx >= 0 ? '已更新到我的图纸' : '已保存到我的图纸');
-        } catch (_) {
-            toast('存储空间不足，先删几张旧图纸');
+    $('btnSave').addEventListener('click', async () => {
+        const store = window.WorldStore;
+        if (!store) {
+            toast('这个浏览器不支持本地存储');
+            return;
         }
+
+        // 「我的图纸」读的是 IndexedDB 的 designs（WorldStore），不是 localStorage。
+        // 所以这里必须写 WorldStore，写 localStorage 列表页永远看不到。
+        const list = await Promise.race([
+            store.listDesigns(),
+            new Promise(res => setTimeout(() => res([]), 2000))
+        ]);
+
+        // 同画布尺寸 + 同名视为覆盖（沿用旧规则）
+        const hit = list.find(x => x.name === D.name && x.cols === D.cols && x.rows === D.rows);
+
+        const rec = {
+            id: hit ? hit.id : 'd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+            name: D.name,
+            cols: D.cols,
+            rows: D.rows,
+            palette: D.palette,
+            savedAt: Date.now(),
+            thumb: docThumb(),
+            doc: currentDoc()
+        };
+
+        const ok = await store.putDesign(rec);
+        if (ok) toast(hit ? '已更新到我的图纸' : '已保存到我的图纸');
+        else toast('保存失败，浏览器拒绝了本地存储');
     });
 
     $('docName').addEventListener('change', (e) => {
