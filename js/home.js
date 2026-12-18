@@ -430,6 +430,257 @@
         }
     }
 
+    /* ---------------- 我的图纸：载入 / 复制 / 导出 / 删除 ---------------- */
+
+    function escHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+        });
+    }
+
+    var toastTimer = null;
+    function toast(msg) {
+        var el = document.getElementById('homeToast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'homeToast';
+            el.className = 'list-toast';
+            document.body.appendChild(el);
+        }
+        el.textContent = msg;
+        el.classList.add('is-on');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.classList.remove('is-on'); }, 1800);
+    }
+
+    /**
+     * designs 记录 → 编辑器认的 v2 文档（{name, cols, rows, grid, palette}）。
+     * 正常保存带 doc；老自动备份只有 world，就取第一个区域；都没有返回 null。
+     */
+    function docFromRecord(d) {
+        if (!d) return null;
+        var name = d.name || '未命名图纸';
+        var palette = d.palette || 'mard221';
+
+        if (d.doc && Array.isArray(d.doc.grid) && d.doc.cols > 0 && d.doc.rows > 0) {
+            return {
+                v: 2,
+                name: d.doc.name || name,
+                cols: d.doc.cols | 0,
+                rows: d.doc.rows | 0,
+                grid: d.doc.grid.slice(),
+                palette: d.doc.palette || palette,
+                colors: d.doc.colors || {},
+                beadSize: d.doc.beadSize || 30
+            };
+        }
+
+        var r = d.world && d.world.regions && d.world.regions[0];
+        if (r && Array.isArray(r.cells)) {
+            var w = r.w | 0, h = r.h | 0;
+            if (w > 0 && h > 0) {
+                var cells = r.cells.slice(0, w * h);
+                while (cells.length < w * h) cells.push('');
+                return {
+                    v: 2,
+                    name: r.name || name,
+                    cols: w,
+                    rows: h,
+                    grid: cells,
+                    palette: (d.world && d.world.palette) || palette,
+                    colors: {},
+                    beadSize: 30
+                };
+            }
+        }
+        return null;
+    }
+
+    /** 色板 -> { key, byCode }，色号查不到时回退 mard221 */
+    function paletteOf(key) {
+        var sets = (typeof colorSets !== 'undefined' && colorSets) || {};
+        var k = sets[key] ? key : (sets.mard221 ? 'mard221' : (Object.keys(sets)[0] || 'mard221'));
+        var arr = sets[k] || [];
+        var byCode = {};
+        arr.forEach(function (c) { byCode[c.name] = c; });
+        return { key: k, byCode: byCode };
+    }
+
+    function hexOfRgb(rgb) {
+        return '#' + rgb.map(function (v) {
+            return ('0' + (v & 255).toString(16)).slice(-2);
+        }).join('');
+    }
+
+    /** 文档 → v1 图纸模块吃的二维 perlerColors（空/未知色号 = 透明） */
+    function perlerColorsOf(doc) {
+        var pal = paletteOf(doc.palette);
+        var grid = doc.grid || [];
+        var cols = doc.cols, rows = doc.rows;
+        var out = new Array(rows);
+        for (var y = 0; y < rows; y++) {
+            var row = new Array(cols);
+            for (var x = 0; x < cols; x++) {
+                var code = grid[y * cols + x];
+                var c = code && pal.byCode[code];
+                if (!c) {
+                    row[x] = { name: 'transparent', rgb: [255, 255, 255], hex: '#ffffff', isTransparent: true };
+                } else {
+                    row[x] = { name: code, rgb: c.rgb, hex: hexOfRgb(c.rgb), isTransparent: false };
+                }
+            }
+            out[y] = row;
+        }
+        return { colors: out, palette: pal.key };
+    }
+
+    async function infoPaperOf(doc) {
+        var d = deps();
+        if (!d) throw new Error('打包模块没加载');
+        var pc = perlerColorsOf(doc);
+        return d.converter.toInfoPaper(pc.colors, pc.palette, doc.cols, doc.rows);
+    }
+
+    /** 复制：打包成 INFOPAPER_V1 文本塞剪贴板（和编辑器「导出图纸信息 → 复制」同一种） */
+    async function copyPacked(doc) {
+        var d = deps();
+        if (!d) throw new Error('打包模块没加载');
+        var paper = await infoPaperOf(doc);
+        var packed = await d.compressor.pack(paper);
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(packed);
+                return;
+            }
+        } catch (_) { /* 走下面的兜底 */ }
+
+        var ta = document.createElement('textarea');
+        ta.value = packed;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, packed.length);
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+        document.body.removeChild(ta);
+        if (!ok) throw new Error('无法复制到剪贴板');
+    }
+
+    /** 导出：沿用老版本结构（{exportedAt, sourceApp, design, infoPaper}），另附 v2 doc */
+    async function exportPayload(doc, rec) {
+        var paper = await infoPaperOf(doc);
+        var counts = (paper.metadata && paper.metadata.colorCounts) || {};
+        return {
+            exportedAt: new Date().toISOString(),
+            sourceApp: 'PixelArt/Perler Converter',
+            design: {
+                id: rec.id,
+                name: rec.name || doc.name || '未命名',
+                timestamp: rec.savedAt || Date.now(),
+                width: doc.cols,
+                height: doc.rows,
+                colorSet: (paper.metadata && paper.metadata.colorSet) || doc.palette,
+                totalColors: Object.keys(counts).length
+            },
+            infoPaper: paper,
+            doc: doc
+        };
+    }
+
+    function downloadJSON(name, text) {
+        var blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    }
+
+    /** 载入：交给编辑器同一套 sessionStorage 交接（create.js → editor.html 用的就是它） */
+    function loadDesignIntoEditor(doc) {
+        try {
+            sessionStorage.setItem('perlerDoc', JSON.stringify(doc));
+        } catch (_) {
+            toast('图纸太大，存不进浏览器缓存');
+            return;
+        }
+        location.href = 'editor.html';
+    }
+
+    function mountMyActions(el, item) {
+        var box = el.querySelector('.my-actions');
+        if (!box) return;
+        var rec = item.design || {};
+
+        // 按钮点完别冒泡到卡片上（卡片点击是看大图）
+        box.addEventListener('click', function (e) { e.stopPropagation(); });
+
+        box.querySelectorAll('button').forEach(function (btn) {
+            btn.addEventListener('click', async function (e) {
+                e.stopPropagation();
+                if (btn.disabled) return;
+                var act = btn.dataset.act;
+
+                if (act === 'delete') {
+                    if (!confirm('确定要删除这张图纸吗？')) return;
+                    btn.disabled = true;
+                    try {
+                        await window.WorldStore.deleteDesign(rec.id);
+                        var gridEl = el.parentNode;
+                        el.remove();
+                        if (gridEl && !gridEl.querySelector('.list-card')) {
+                            gridEl.innerHTML = '<div class="list-empty">这台机器上还没存过图纸。去「去做图」画一张，编辑器里会自己留档。</div>';
+                        }
+                        toast('图纸已删除');
+                    } catch (err) {
+                        btn.disabled = false;
+                        toast('删除失败：' + ((err && err.message) || err));
+                    }
+                    return;
+                }
+
+                var doc = docFromRecord(rec);
+                if (!doc) {
+                    toast('这条记录没有可用的图纸数据');
+                    return;
+                }
+
+                if (act === 'load') {
+                    loadDesignIntoEditor(doc);
+                    return;
+                }
+
+                var oldText = btn.textContent;
+                btn.disabled = true;
+                try {
+                    if (act === 'copy') {
+                        await copyPacked(doc);
+                        btn.textContent = '已复制';
+                        toast('图纸数据已复制到剪贴板');
+                    } else if (act === 'export') {
+                        var payload = await exportPayload(doc, rec);
+                        downloadJSON('perler-design-' + rec.id + '.json', JSON.stringify(payload, null, 2));
+                        btn.textContent = '已导出';
+                        toast('图纸已导出');
+                    }
+                } catch (err) {
+                    toast((act === 'copy' ? '复制失败：' : '导出失败：') + ((err && err.message) || err));
+                } finally {
+                    setTimeout(function () {
+                        btn.textContent = oldText;
+                        btn.disabled = false;
+                    }, 1200);
+                }
+            });
+        });
+    }
+
     async function buildCard(item, source) {
         var el = document.createElement('div');
         el.className = 'list-card';
@@ -442,7 +693,14 @@
             if (!thumb) return null;
             sample = null;
             el.innerHTML = '<img src="' + thumb + '" alt="">' +
-                '<div class="meta">' + (d.name || '未命名') + '</div>';
+                '<div class="meta">' + escHtml(d.name || '未命名') + '</div>' +
+                '<div class="my-actions">' +
+                    '<button type="button" class="my-act-load" data-act="load">载入</button>' +
+                    '<button type="button" class="my-act-copy" data-act="copy">复制</button>' +
+                    '<button type="button" class="my-act-export" data-act="export">导出</button>' +
+                    '<button type="button" class="my-act-delete" data-act="delete">删除</button>' +
+                '</div>';
+            mountMyActions(el, item);
         } else {
             sample = await decode(item.packedData);
             el.innerHTML = '<img src="' + thumbOf(sample, 300) + '" alt="">' +

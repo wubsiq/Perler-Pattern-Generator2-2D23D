@@ -17,6 +17,7 @@
     "test:batch": "node .workbuddy/tests/verify-batch.js",
     "test:web": "node .workbuddy/tests/verify-core-browser.js",
     "test:save": "node .workbuddy/tests/verify-save-mine.js",
+    "test:mine": "node .workbuddy/tests/verify-mine-actions.js",
     "test:mcp": "node .workbuddy/tests/verify-mcp.js"
   },
   "dependencies": {

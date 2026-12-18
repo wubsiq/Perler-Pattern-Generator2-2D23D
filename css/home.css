@@ -355,6 +355,86 @@ body.home .home-topbar a {
     text-align: center;
 }
 
+/* 我的图纸卡片：载入 / 复制 / 导出 / 删除 */
+.list-card .my-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    margin-top: 2px;
+}
+
+.list-card .my-actions button {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 1px solid var(--line-2);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--ink-2);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1;
+    padding: 6px 0;
+    cursor: pointer;
+    transition: background .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease);
+}
+
+.list-card .my-actions button:hover:not(:disabled) {
+    border-color: var(--line-3);
+    background: var(--surface-2);
+    color: var(--ink);
+}
+
+.list-card .my-actions button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.list-card .my-actions .my-act-load {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #fff;
+}
+
+.list-card .my-actions .my-act-load:hover:not(:disabled) {
+    border-color: #2b2f36;
+    background: #2b2f36;
+    color: #fff;
+}
+
+.list-card .my-actions .my-act-delete {
+    color: var(--danger);
+}
+
+.list-card .my-actions .my-act-delete:hover:not(:disabled) {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+    color: var(--danger);
+}
+
+/* 列表页轻提示 */
+.list-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 28px;
+    z-index: 120;
+    transform: translate(-50%, 10px);
+    max-width: min(86vw, 420px);
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: rgba(20, 22, 26, .9);
+    color: #fff;
+    font-size: 12.5px;
+    text-align: center;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+
+.list-toast.is-on {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
 .list-empty {
     grid-column: 1 / -1;
     padding: 70px 20px;
